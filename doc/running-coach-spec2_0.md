@@ -6178,6 +6178,13 @@ Intervals.icu 登入（第二次推；設計先給協調 session 看過，2026-1
    - 實機與模擬器：從 App 用 `fetch` 打 staging 的同步服務與試用的代理都失敗（`TypeError: Load failed`，CORS）；用 Capacitor 內建的原生 HTTP（`CapacitorHttp`）打同樣的網址拿得到回應（400、401，正常的「沒帶參數／憑證」）。在 Mac 上用 curl 確認：帶 `Origin: capacitor://localhost` 時回應沒有 `access-control-allow-origin`，帶 staging 網址時有。
    - 解法 A：伺服器的 `ALLOWED_ORIGINS`（同步服務與代理，GitHub Variables）加上 `capacitor://localhost`。不用改程式，但所有 Capacitor 的 App 都是這個來源（別人的 App 也能自稱），來源的檢查對 App 沒有保護力（本來就擋不住非瀏覽器的用戶端）。**沒有改**，由協調 session 和使用者決定。
    - 解法 B：App 裡開 `CapacitorHttp`（設定 `plugins.CapacitorHttp.enabled`，把 `fetch` 換成原生的），不經過 CORS，伺服器不用改；但串流（SSE，教練的回覆）在原生 HTTP 下可能不能一段一段收，要另外驗證。
+   - 混合（2026-11-30 使用者提：「對我們的 server 可以用 capacitor，但對其他會撞 CORS 的第三方……就用原生連線」）：可行，開發 session 建議用這個。App 裡的連線分兩條：預設照舊用 `fetch`（保留串流），只有列在清單上的主機改走原生 HTTP（`CapacitorHttp.request`，不全域換掉 `fetch`）。各服務的現況：
+     - 我們的同步服務、試用的代理：`ALLOWED_ORIGINS` 加 `capacitor://localhost` 後用 `fetch`（解法 A）。
+     - Anthropic（自己的 key）：預檢回 `access-control-allow-origin: *`（2026-11-30 從雲端 session 用 `Origin: capacitor://localhost` 實測），用 `fetch` 就可以，串流保留。
+     - Intervals.icu、Open-Meteo：網頁版本來就從瀏覽器直接呼叫；對 `capacitor://localhost` 是否也允許還沒測（雲端 session 連不到），要在 App 的測試頁加一項實測。
+     - OpenAI 相容的其他服務：各家不同，沒測；網址是使用者填的，可以失敗時提示，或一律走原生（失去串流）。
+     - Garmin 個人 API：瀏覽器被 CORS 擋（12.40 實測）→ 若之後做，走原生（條款要先問 Garmin，12.40）。
+     - 原生 HTTP 的限制：`CapacitorHttp` 等整個回應收完才回傳，串流（教練一段一段的回覆）不能用；所以 AI 的對話盡量留在 `fetch`。
    - 另外：人機驗證（Turnstile）的方塊在 `capacitor://localhost` 裡多半不能用（site key 只允許登記的網域、同步服務也檢查 token 的主機名稱），App 裡建立同步空間與配對時要另外處理。沒有驗證。
 5. **App Store 對健康資料存到雲端的規定：iCloud 不行；我們自己的伺服器沒有被禁止，要同意、說明、不做廣告或分析。**
    - 準則 5.1.3(ii)：「may not store personal health information in iCloud」。整份準則裡講到健康資料與 iCloud 的只有這一句；沒有禁止存在開發者自己的伺服器（但也沒有一句明確允許）。（[App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/)）
@@ -6185,6 +6192,14 @@ Intervals.icu 登入（第二次推；設計先給協調 session 看過，2026-1
    - HealthKit 的隱私要求（[Protecting user privacy](https://developer.apple.com/documentation/healthkit/protecting-user-privacy)）：用途要是健康或健身，並在介紹文字與介面裡說清楚；沒有使用者明確同意不能給第三方；不能賣；要清楚說明怎麼用；**用 HealthKit 的 App 一定要有隱私權政策**（App 內與 App Store Connect 都要）；Info.plist 要有 `NSHealthShareUsageDescription`（已加）。
    - App Store 的隱私標籤（[App privacy details](https://developer.apple.com/app-store/app-privacy-details/)）：「collect」的定義是送出裝置、且我們或第三方讀得到（readable form）。端對端加密、我們讀不到的同步算不算「收集」，官方沒有明說；保守的做法是照實標「健康與健身」並在說明寫「加密，開發者讀不到」，送審前再確認。
    - 我們的說明可以這樣寫：健康資料只在手機上讀取；開了同步時和其他紀錄一樣在手機上加密後才送出，伺服器只存讀不到的密文、不放 iCloud、不用在廣告或分析、不給第三方。
+   - **送 TestFlight（外部測試）與上架前要補的**（2026-11-30 使用者問「是要補聲明、政策、取得用戶同意嗎」；開發 session 查 Apple 官方文件，2026-11-30 抓取。TestFlight 的外部測試也要先過審查、照審查準則，見準則 2.2 與 [TestFlight](https://developer.apple.com/testflight/)）：
+     1. 隱私權政策：App Store Connect 的網址欄位與 App 內都要有連結；要寫收集哪些資料、怎麼收、用途、分享對象（對方也要有同等保護）、保留與刪除、怎麼撤回同意（準則 5.1.1(i)）。用 HealthKit 的 App 一定要有（[Protecting user privacy](https://developer.apple.com/documentation/healthkit/protecting-user-privacy)）。現況：網頁版已有 `/privacy`（App 內的面板也有），**缺 Apple 健康的段落**：讀哪幾類、只在手機上、同步加密、哪些會送給 AI。
+     2. 權限的時機與說明（[HIG：HealthKit](https://developer.apple.com/design/human-interface-guidelines/healthkit)）：用到時才請求、不要一啟動就要；先用幾句話說為什麼要、對使用者有什麼好處；不要做模仿系統權限畫面的畫面；權限只透過系統的設定管理；介面上寫「Apple 健康」，不寫 HealthKit。只要求用得到的類別（準則 5.1.1(iii)）：體能訓練、心率、距離、靜止心率、睡眠；只讀，只需要 `NSHealthShareUsageDescription`（試做版另外加了寫入的說明，正式版拿掉）。
+     3. **送給第三方的 AI 要明確同意**：準則 5.1.2(i)（2025-11-13 新增，[公告](https://developer.apple.com/news/?id=ey6d8onl)）「clearly disclose where personal data will be shared with third parties, including with third-party AI, and obtain explicit permission before doing so」。HealthKit 的資料給第三方要使用者明確同意，且對方要是提供健康或健身服務給使用者的（Protecting user privacy）；AI 服務替我們產生訓練建議算不算，官方沒寫（未確認）。現況：使用須知的確認（12.32）沒有單獨針對「健康資料送給哪家 AI」的同意；App 要在第一次把健康資料送給 AI 前有獨立、可撤回的同意，寫出 AI 服務是誰、送什麼，不同意也能用其他功能。
+     4. 撤回同意要容易做到（準則 5.1.1(ii)）。
+     5. 刪除帳號（準則 5.1.1(v) 與 [Account deletion](https://developer.apple.com/help/app-review/guideline-reference/5-1-1-account-deletion)）：自動建立的帳號（guest）也要能在 App 內刪掉，連同資料；只停用不算。現況：試用帳號有「刪除試用帳號」；同步空間核心有刪除（`DELETE /v1/spaces/…`）。同步空間算不算帳號官方沒寫（未確認），App 裡兩個都要找得到。
+     6. App Store 的隱私標籤（[App privacy details](https://developer.apple.com/app-store/app-privacy-details/)）：只在手機上處理的不算收集；送給 AI 的（離開手機、對方保留超過即時處理）應填 Health、Fitness 已收集，聊天內容填 Other User Content，用途 App Functionality，沒有追蹤。加密的同步算不算未確認，保守照填。TestFlight 是否要填未確認，上架前一定要。
+     7. 隱私清單 `PrivacyInfo.xcprivacy`：Capacitor 與 Cordova 在 Apple 要求附隱私清單與簽章的 SDK 名單上（[Third-party SDK requirements](https://developer.apple.com/support/third-party-SDK-requirements/)）；App 自己也要一份（收集的資料類型、`NSPrivacyTracking` false、用到的需要理由的 API）。這次的試做沒有加，送 TestFlight 前補。
 
 沒做、留給之後：Apple Watch 的資料密度；「在 App 裡打開 staging 的 passkey 測試頁」；串流在原生 HTTP 下的行為；Turnstile 在 App 裡；OPFS 長時間不用會不會被清（作者自己用的兩週裡看）；正式的健康資料接進核心、權限說明、App 的圖示與名稱。
 
