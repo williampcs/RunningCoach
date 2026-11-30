@@ -365,6 +365,7 @@
 | 2.0-draft | 2026-11-26 | 換金鑰進行中的新同步金鑰和同步金鑰存在同一個受保護的地方（網頁版的設定 secrets，密碼鎖開著時加密），`sync_meta` 的 `rekey_pending` 只留進度；舊格式讀到時先搬過去再改寫；換好、放棄、取代時刪掉；密碼鎖鎖著時不接著換，解鎖後接著做。匯出的資料庫不含同步的金鑰（匯出前複製一份，`sync_meta` 只留不含金鑰的鍵）。換金鑰完成時新空間只留確認過的裝置（留下的清單，加上用新的復原碼接手完成的那台）（12.10） |
 | 2.0-draft | 2026-11-27 | staging 部署後的實測（12.50，分支 `dev/staging-smoke`）：`Deploy staging` 多一個 job「Smoke test staging」，網頁版部署完用 Playwright 對線上的 staging 跑 `tools/e2e/smoke-staging.cjs`（網頁版、版號、Staging 標示、功能開關、使用須知與隱私說明、先看看；同步服務與代理的 CORS、沒有憑證被拒、沒有人機驗證建立空間是 403），失敗時 workflow 是紅的；不拿 secrets，網址只讀 Variables（9.4） |
 | 2.0-draft | 2026-11-30 | iOS App 的試做（12.49，分支 `dev/ios-spike`）：`apps/ios/`（Capacitor 的專案、試做用的 Apple 健康外掛、App 內的測試頁、建置與重裝的說明）；五項結果：資料庫可行、Apple 健康免費帳號可讀但 Garmin 的資料很粗、passkey 要付費帳號、App 的來源被 CORS 擋（兩個解法）、健康資料不能放 iCloud（9.4） |
+| 2.0-draft | 2026-11-30 | iOS App 簡報：Garmin 的使用者先用 Apple 健康、Intervals.icu 當升級；App 連我們的服務用解法 A；討論 Garmin 的使用者怎麼拿到細的資料（12.49、12.51） |
 
 ---
 
@@ -1814,7 +1815,7 @@ Discord 沒有表單，所有讀寫都得經過工具呼叫。網頁版有介面
 | App 版（iOS 先、Android 第二） | 11-10 | 架構定了，見 `strategy-map.md` 的「iOS App：自己和朋友用」簡報（2026-11-20 使用者同意把朋友試用和 iOS App 合成一站）；使用者去申請 Apple 開發者帳號。協調 session 接手後在簡報寫「協調接手」；2026-11-26 使用者的 Mac 準備好，試做的工作單寫好（9.4、12.49），開發 session 開始做；2026-11-30 試做做完（PR #67），Garmin 的健康資料太粗與 App 的來源、人機驗證兩點轉給架構 session；2026-11-30 使用者和 iOS 的開發 session 談出混合的連線做法，協調 session 同意，工作單「iOS App 的連線」（9.4）；2026-11-30 架構 session 建議 Garmin 的使用者先用 Apple 健康、Intervals.icu 當「升級」，使用者：可以，**也可以讓使用者串自己的 Garmin API**（App 版用自己的個人 API key 直接拉，12.40：技術可行、瀏覽器被 CORS 擋、條款灰色要先問 Garmin）→ 接新的外部服務，轉架構 session；App 裡的人機驗證協調 session 再向使用者說明 | 12.41、12.46、12.49、`strategy-map.md` |
 | 少讓使用者重跑 staging 的測試 | 11-27 | 使用者嫌每次都要整個重跑、等隔天；決定：協調 session 先排除已自動驗證的（`CLAUDE.md`）、staging 部署後自動實測（工作單，9.4）；不做快轉到隔天 | 12.50、9.4 |
 | Garmin 資料可能不能經 Intervals.icu 取得 | 11-09 | 調查完（12.40）：Intervals.icu 說 Garmin 的活動經 API 很可能變空殼、日期未定；Garmin 10-21 重開開發者計畫（個人 API key、免費的 Starter、收費的 Enterprise）。建議先觀察、偵測空殼時提示、App 以讀健康資料為主、Garmin 個人 API 做小的可行性測試；Garmin 標示開發中 | KI-048、12.40 |
-| App 版用使用者自己的 Garmin 個人 API key | 11-09 | 技術可行（原生 App 沒有 CORS）；條款灰色，等 Starter 核准後問 Garmin，有書面答覆才做 | 12.40 |
+| App 版用使用者自己的 Garmin 個人 API key | 11-09 | 技術可行（原生 App 沒有 CORS）；條款灰色。2026-11-30 使用者再提（「也可以讓用戶串自己的 garmin api」），協調 session 轉架構 session：架構 session 整理 Garmin 的三條路（Intervals.icu 升級、個人 key、官方計畫），建議這一站不做、個人 key 等 Garmin 書面答覆後做成進階選項、官方計畫留到公開時評估；待使用者決定 | 12.40、12.51 |
 | Open Wearables（開源的穿戴資料層）有沒有幫助 | 11-10 | 調查完：MIT、自架、資料存在它的 PostgreSQL，和本機優先衝突；SDK 只上傳到它的後端、沒有 Capacitor 版 → 不用它當資料層，只參考（HealthKit 的讀法給 App 外掛、統一格式給不分來源、Garmin 整合）。待確認：Starter 是否只有 Push（交給 Garmin 條款審閱 session） | 12.42 |
 | 策略地圖與架構 session（方向、邊界、交給協調 session 的模塊簡報） | 11-18 | 地圖寫好（`strategy-map.md`），使用者看過「都對」；成功的樣子定為打平；「為什麼選我們」是最低摩擦（11-18）。路線合成「自己和朋友用 App」一站（11-20）。待使用者決定：其他開發成本算不算進打平、免費版的樣子與每月總預算 | 12.46、`strategy-map.md` |
 
@@ -6248,3 +6249,19 @@ Intervals.icu 登入（第二次推；設計先給協調 session 看過，2026-1
 - 用掉的 staging 額度：不建立同步空間、不開配對碼、不打模型；每次只有建立空間被拒的那一次會在次數限制的表多一筆（這個來源每小時建立空間的次數加 1）。
 - 驗證：雲端容器的網路政策不允許連 staging（代理回 403），所以沒有對線上的 staging 跑過；改在本機用 staging 的建置（`VITE_STAGING=1`、人機驗證的 site key）加上模擬 Pages `_headers` 的靜態伺服器、同步服務與代理的 Node 版跑過：全部通過（約 3 秒），同步服務的資料庫沒有任何空間、紀錄與配對碼。故意改錯會紅：期望的版號改成 9.9.9（`versionInTitle`、`settingsVersion` 失敗）；同步服務允許所有來源、沒開人機驗證（`syncCorsOtherBlocked`、`syncCreateNeedsHuman` 失敗，回 200 `created: true`）。線上第一次跑在 PR 合併、staging 部署之後。
 - 沒做（要再談的）：建立同步空間、配對、試用的邀請碼這些流程要通過人機驗證或用掉邀請碼，照工作單不繞過，沒有實測；要模型的（對話、跑後分析）也沒有。
+
+### 12.51 Garmin 的使用者怎麼拿到細的資料（2026-11-30，討論中）
+
+**背景**：iOS 試做（12.49）發現 Garmin 寫進 Apple 健康的資料很粗。使用者同意「先用 Apple 健康、Intervals.icu 當升級」，並提：「也可以讓用戶串自己的 Garmin API。」協調 session 照「接新的外部服務」的規則轉給架構 session。12.40 的背景：作者用 Garmin 個人 API 測過，全部讀得到（FIT 完整）；瀏覽器被 CORS 擋，App 用使用者自己的 key 直接拉技術上可行；條款灰色（不能分享 key、要先問 Garmin），之前的決定是「等 Starter 核准後問 Garmin，有書面答覆才做」；Garmin 協議的內容是機密，在審閱條款的那個 session。
+
+**架構 session 的整理**：Garmin 的使用者要拿到細的資料，有三條路。
+- 甲、Intervals.icu 當升級（現在的做法）：登入一次；不用我們的伺服器。風險：Intervals.icu 說 Garmin 的活動經 API 將來可能變空殼（12.40），而且朋友要等 Intervals.icu 開放登入。
+- 乙、使用者自己的 Garmin 個人 API key（使用者提的）：資料最完整、不經過任何中繼、不經過我們。但使用者要自己去申請 key，摩擦和貼 AI 的 key 一樣高，和「最低摩擦」相反；條款是否允許「在別人做的 App 裡用自己的 key」要 Garmin 的書面答覆。適合會折騰的人與作者自己（作者已經有抓檔腳本＋匯入檔案）。
+- 丙、Garmin 官方的開發者計畫（Business Starter 已核准）：使用者用 Garmin 帳號登入一次，摩擦最低；但 Garmin 把資料送到我們的伺服器（Push／Ping），違反「不經過我們」，最多做到「經過但不保存」，要看條款允不允許。
+- 三條都從「紀錄不分來源」的出口進來，讀 FIT 的程式已經有，核心不用改。
+
+**建議**（待使用者決定）
+- 這一站（自己和朋友用 App）不做乙、丙：只有約 5 位朋友，Garmin 的朋友用甲就夠；乙對朋友來說比甲還麻煩。
+- 乙：先維持「有 Garmin 的書面答覆才做」，問題寫具體：「使用者在自己的手機上，把自己的個人 API key 填進第三方的 App，只給自己用，可不可以？」答覆是可以，再做成 App 的「進階」選項（和 BYOK 同一類）。作者自己現在照舊用抓檔腳本。
+- 丙：留到「公開」那一站評估，它才是 Garmin 使用者長期最順的路，尤其如果甲變成空殼。要先從審閱條款的 session 拿到兩個答案：能不能只轉送、不保存；能不能讓手機直接拉、伺服器只收通知。
+
