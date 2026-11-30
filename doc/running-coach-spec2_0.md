@@ -6251,25 +6251,33 @@ Intervals.icu 登入（第二次推；設計先給協調 session 看過，2026-1
 目標：App 裡 Turnstile 跑不起來，有試用帳號的人改用「試用的代理發的短效通行證」通過同步服務的人機驗證那一步。網頁版照舊用 Turnstile；其他的檢查（來源與網段的份額、整個服務的寫入額度、換金鑰的簽章）都不變。
 
 1. 通行證的格式與簽章
+   - 只給這個用途的新金鑰（不沿用 `RATE_LIMIT_HASH_KEY` 等既有的金鑰），正式與 staging 各一把。
    - 非對稱的簽章：代理拿私鑰簽，同步服務只拿公鑰驗。同步服務那邊外洩也簽不出通行證。演算法用 ECDSA P-256＋SHA-256（核心的裝置簽章已經用它，Workers 與 Node 的 WebCrypto 都有），簽章是 64 bytes 的 r‖s。
-   - 格式：`hp1.<內容>.<簽章>`，兩段都是 base64url。內容是 JSON：`{"aud":"sync","act":"create-space"|"pair","iat":秒,"exp":秒,"jti":"16 bytes 亂數的 base64url","kid":"公鑰的代碼"}`。簽的是 `hp1.<內容>` 這一串的位元組。
+   - 格式：`hp1.<內容>.<簽章>`，兩段都是 base64url。內容是 JSON：`{"aud":"sync","env":"staging"|"production","act":"create-space"|"pair","iat":秒,"exp":秒,"jti":"16 bytes 亂數的 base64url","kid":"公鑰的代碼"}`。`env` 由代理的設定（`HUMAN_PASS_ENV`）給，同步服務比對自己的（`HUMAN_PASS_ENV`）；金鑰本來就分開，這是第二道。簽的是 `hp1.<內容>` 這一串的位元組。
    - **不帶帳號的任何識別**（沒有帳號 id、憑證、裝置、邀請碼），也不帶同步空間或配對的資訊（代理不知道要建哪個空間）。`kid` 是公鑰 SHA-256 的前 8 bytes，只用來換金鑰時分辨哪一把。
-   - 同步服務驗：前綴、長度上限（1 KB）、`aud` 是 `sync`、`act` 和這一步完全相同（建立空間的通行證不能拿去開配對碼）、`kid` 是設定裡的一把、簽章對、`iat` 不晚於現在＋60 秒、`exp` 還沒到、`exp − iat` 不超過 5 分鐘。
+   - 同步服務驗：前綴、長度上限（1 KB）、`aud` 是 `sync`、`env` 和自己的相同、`act` 和這一步完全相同（建立空間的通行證不能拿去開配對碼）、`kid` 是設定裡的一把、簽章對、`iat` 不晚於現在＋60 秒、`exp` 還沒到、`exp − iat` 不超過 5 分鐘。
 2. 金鑰放哪裡（值不進 repo，workflow 不印）
    - 私鑰（PKCS#8 的 base64url）：GitHub Secrets `STAGING_HUMAN_PASS_SIGNING_KEY`，部署時以 `wrangler secret put HUMAN_PASS_SIGNING_KEY` 從 stdin 寫進 staging 的代理（和 `RATE_LIMIT_HASH_KEY` 同樣的寫法）。
-   - 公鑰（P-256 未壓縮點的 base64url）：GitHub Variables `STAGING_HUMAN_PASS_PUBLIC_KEY`（公開的，不是秘密），部署時寫成 staging 的同步服務的 `HUMAN_PASS_PUBLIC_KEYS`；可以放好幾把（逗號分隔），換金鑰時新舊並存一段時間。
+   - 公鑰（P-256 未壓縮點的 base64url）：GitHub Secrets `STAGING_HUMAN_PASS_PUBLIC_KEY`，部署時同樣以 `wrangler secret put HUMAN_PASS_PUBLIC_KEYS` 寫進 staging 的同步服務（公鑰本身不是秘密，照安全 session「兩個 Worker 的 secret」的做法放，和私鑰一起管、不進 `wrangler.toml`）；可以放好幾把（逗號分隔），換金鑰時新舊並存一段時間。
+   - 環境：兩個 Worker 的 `HUMAN_PASS_ENV` 由部署的 workflow 填（staging 的填 `staging`），不是秘密。
    - **staging 不退回用正式的**（和其他 `STAGING_*` 不同）：兩個環境要不同的金鑰，staging 拿到的通行證在正式的同步服務一定不能用。這次只接 staging；正式的 `HUMAN_PASS_SIGNING_KEY`／`HUMAN_PASS_PUBLIC_KEY` 等上正式時另外看。
    - 沒有設定時：代理的發通行證回 503（`human_pass_unavailable`），同步服務不接受任何通行證（照舊只認 Turnstile）；部署不會因為沒設而失敗（這是選用的功能）。
-   - 產生：使用者在自己的電腦跑 `npx tsx tools/human-pass-keygen.ts`，印出私鑰與公鑰各一行，分別貼到 Secrets 與 Variables（不貼到對話）。
+   - 產生：使用者在自己的電腦跑 `npx tsx tools/human-pass-keygen.ts`，印出私鑰與公鑰各一行，都貼到 Secrets（不貼到對話）。
 3. 有效時間：5 分鐘（App 拿到就馬上用；網路慢或使用者在畫面上停一下也夠）。時鐘誤差容許 60 秒。
-4. 不能重放：同步服務收下通行證時把 `jti` 記在一個新的小表 `human_pass_used`（`jti`、`expires_at`），已經有的就拒絕（403 `human_check`，`reason: "used"`）；過期後由現有的排程清理（`maintain`）刪掉。不用現有的 `rate_limits` 表，因為它的時間窗是對齊整點的，跨窗會讓同一張再用一次。
-   - 這張表只有亂數與到期時間，沒有空間、來源或帳號；最多存 5 分鐘＋清理的間隔。算「伺服器多存東西」嗎：很小、短暫、不連到任何人，協調 session 判斷要不要先問架構 session。
+4. 不能重放：同步服務收下通行證時把 `hp:<jti>` 記進現有的防重放表 `sig_nonces`（裝置簽章的 nonce 也在這裡，`store.useNonce`：`ON CONFLICT DO NOTHING`、過期清理），到期時間是通行證的 `exp`＋60 秒；已經有的就拒絕（403 `human_check`，`reason: "used"`）。前綴 `hp:` 和裝置簽章的 `<裝置 id>.<nonce>` 不會撞。不開新表（2026-11-30 協調 session：不算伺服器多存一種東西）。不用 `rate_limits` 表，因為它的時間窗是對齊整點的，跨窗會讓同一張再用一次。
+   - 記下的只有亂數與到期時間，沒有空間、來源或帳號；最多存 6 分鐘＋清理的間隔。
    - 先記 `jti` 再建立空間；建立失敗（服務已滿、衝突）時通行證也算用掉，App 再要一張（每月的上限有留餘裕）。
 5. 每月上限（數字請安全 session 定，下面是建議）
    - 代理每個帳號每個月（UTC 的月，和預算同一個週期）：建立同步空間 3 張、開配對碼 10 張。一般人開始同步一次、加一兩台裝置；用到上限回 429（`human_pass_limit`，帶 `resets_at`）。
    - 數字放在代理的 policy（`PROXY_POLICY` 的 `humanPassesPerMonth`），不用改程式就能調。
-   - 另外每個帳號每分鐘照現有的帳號次數限制；整個代理每個月一個總數（建議 100 張），擋住某一個帳號以外的意外。
-   - 試用帳號的預算用完、這個月的免費額度用完都不影響通行證（那是 AI 的額度）；帳號停用、刪除後不能再要。
+   - 發通行證本身的頻率限制：每個帳號每分鐘 3 次（`acct-pass:<帳號>`），每個來源 IP 每分鐘照兌換邀請碼那一份（`redeemsPerMinute`，共用）；整個代理每個月一個總數（建議 100 張），擋住某一個帳號以外的意外。
+   - 試用帳號的預算用完、這個月的免費額度用完都不影響通行證（那是 AI 的額度）；帳號停用、刪除、那台的憑證被移除後不能再要（照現有的 `authenticate`：憑證要存在、沒被撤銷，帳號要是 active）。
+   - 建立試用帳號那一關有沒有比 Turnstile 鬆（安全 session 的第 6 點）：現在試用帳號只有三條路拿到憑證，都要作者發的東西或已經有帳號：
+     - 兌換邀請碼（`POST /v1/redeem`）：邀請碼只有作者用管理憑證產生（`tools/proxy-admin.ts`），12 個字約 59 bits，一碼用一次、可以設到期、可以停用；代理只存雜湊；每個來源 IP 每分鐘 10 次（`redeemsPerMinute`，和下面兩條共用）。
+     - 連結碼（`POST /v1/link`）：要已經登入的那台產生，8 個字約 40 bits，10 分鐘、用一次，同一份 IP 次數。拿到的是**同一個帳號**的憑證，每月的張數也算在同一個帳號上，不會變多。
+     - 復原密鑰（`POST /v1/recover`）：帳號自己的密鑰（放在加密的同步裡），同一份 IP 次數；也是同一個帳號。
+     - 管理端點建立帳號只有管理憑證能用。
+     - 所以要多一個帳號（多一份每月的張數）只有向作者要邀請碼；比 Turnstile（任何人過了人機驗證都能建）嚴。邀請碼外流的風險：一張碼最多換到一個帳號、每月 3＋10 張，作者看 `accounts` 可以停用。
    - 同步服務那邊另外有整個服務每天收通行證的總數（建議 30 張，`sync:human-pass` 一天的計數）：私鑰萬一外洩，損害也有上限；超過時回 503 `human_check_unavailable`，網頁版的 Turnstile 不受影響。
 6. 不把帳號和同步空間連在一起
    - 代理只存「這個帳號這個月要了幾張」（新的表 `human_pass_counts`：`account_id`、`period`、`create_space`、`pair`），不存每一張的時間、`jti` 或內容；刪除帳號時一起刪，過了月份和 `usage` 一起由 `purgeOld` 清。
@@ -6286,10 +6294,12 @@ Intervals.icu 登入（第二次推；設計先給協調 session 看過，2026-1
    - 在 App 裡、這個建置有開人機驗證時，**不先試 Turnstile**（它綁我們的網域，在 `capacitor://localhost` 裡多半是一直轉或失敗，讓人等著看錯誤沒有意義）：
      - 有試用帳號：開始同步、開配對碼前向代理要一張這一步的通行證，放進 `x-human-pass` 送出（使用者看不到多一步）。到每月上限時說「這個月在 App 裡開始同步／配對的次數用完了，下個月 1 日恢復；也可以在網頁版開始同步，再到 App 用復原碼還原」。
      - 沒有試用帳號：不顯示人機驗證的方塊，改說明「在 App 裡開始同步要先用邀請碼啟用免費試用；或在網頁版開始同步，再到 App 用復原碼還原」，附到試用設定的按鈕。用復原碼還原、加入同步（用別台開的配對碼）照常。
-   - 網頁版的行為完全不變（`verify-human-check` 照舊通過）。
+   - 網頁版的行為完全不變（`verify-human-check` 照舊通過）。Turnstile 接受的主機名稱只取 https 來源（`hostnamesOf`）由「iOS App 的連線」的 PR 做，這張不改那裡；兩張都改到 `worker.ts` 的時候，後合併的那張合進最新的 `v2` 解決衝突。
 10. 驗收（同工作單）：同步服務的單元測試（有效的可以；過期、還沒生效、用過、別的步驟的、別的金鑰簽的、改過內容的、格式不對的不行；有 `x-human-pass` 時不改看 Turnstile；沒有通行證也沒有 token 照舊 403；每天的總數；份額的順序和 Turnstile 一樣）；代理的單元測試（要通行證要有效的帳號、停用的不行、每月上限、總數、沒有金鑰時 503、通行證裡沒有帳號的東西、刪帳號時計數一起刪）；E2E（模擬上游，開著模擬的 Turnstile）：App 的情境（假裝 `capacitor:` 的來源）用試用帳號開始同步與配對、沒有試用帳號時看到說明；`verify-human-check`；`npm test`、`npm run typecheck`。
 
-要同意的點：演算法與「私鑰只在代理」、Secret／Variable 的名稱與 staging 不退回正式、5 分鐘、`human_pass_used` 這張短暫的表、每月 3／10 張與兩個總數（100／月、30／天）、App 裡不先試 Turnstile。
+2026-11-30 協調 session 同意整體方向，第 4 點改用現有的 `sig_nonces`（已改）；也轉來安全 session 的七個重點（專用金鑰、正式與 staging 各一把、驗環境、用一次、每月上限與發通行證的頻率限制、不連結、只代替人機驗證、建立試用帳號那一關、網頁版照舊），上面已照著補。
+
+等安全 session 同意的點：演算法與「私鑰只在代理」、Secret 的名稱與 staging 不退回正式、`env` 的比對、5 分鐘、每月 3／10 張、每分鐘 3 次、兩個總數（100／月、30／天）、App 裡不先試 Turnstile。
 
 ### 12.50 測試的分工：少讓使用者重跑（2026-11-27，已決定）
 
