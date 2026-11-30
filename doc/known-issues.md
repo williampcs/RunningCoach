@@ -1290,3 +1290,15 @@ v1 需要使用者自己架 VM、設定 Discord bot、申請 API key，只有會
 - 影響：沒有。網頁版的 CSP 是 `script-src 'self'`，瀏覽器不會載入這段程式（Playwright 看到 request 之後 requestfailed「csp」，程式沒有執行；本機用兩個來源、有沒有 CSP 對照過）。隱私說明寫的「其他網站的程式會被內容安全政策擋下」照樣成立。
 - 修正：`smoke-staging.cjs` 的外部請求改成拿到回應、或不是被 CSP 擋下而失敗的才算失敗；被 CSP 擋下的只在 log 寫一行 note。
 - 之後：CSP 要放寬 `script-src` 時，記得這段 beacon 會跟著被載入；要讓 Cloudflare 停止插入只能找 Cloudflare 的客服。
+
+## [KI-055] 換金鑰的額度依裝置與來源分；換金鑰進行中的新金鑰受保護、匯出不含同步的金鑰、完成時只留確認過的裝置
+
+- 發現：2026-11-20～11-26，發版前的獨立安全審查（規格 12.45），由安全 session 對照程式確認。
+- 狀態：已修，v0.10.0 部署（2026-11-30）。
+- 修正（規格 12.10）：
+  - 換金鑰的複製除了整個服務的那一份，每台裝置、每個來源（每一層）每天也只能用掉一部分（50%）。
+  - 換金鑰進行中的新同步金鑰和同步金鑰存在同一個地方，開了密碼鎖時一起加密；資料庫只記進度。舊格式在第一次讀到時搬過去。
+  - 「匯出資料庫」匯出的檔案不含同步的金鑰：只留同步狀態裡不含金鑰的部分，整理掉空頁之後才匯出，使用中的資料庫不動。
+  - 換金鑰完成時，新空間只留使用者確認過的裝置，以及用新的復原碼接手完成的那台。
+- 驗證：`apps/sync/test/source-share.test.ts`、`apps/web/test/rekey-key.test.ts`、`apps/web/test/export-copy.test.ts`；E2E `verify-rekey-key`、`verify-rekey-days`、`verify-devices`；使用者在 staging 試過移除裝置與換金鑰。
+- 使用者要做的：無。
