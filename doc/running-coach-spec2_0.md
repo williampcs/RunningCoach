@@ -6173,6 +6173,13 @@ Intervals.icu 登入（第二次推；設計先給協調 session 看過，2026-1
    - 實機與模擬器：從 App 用 `fetch` 打 staging 的同步服務與試用的代理都失敗（`TypeError: Load failed`，CORS）；用 Capacitor 內建的原生 HTTP（`CapacitorHttp`）打同樣的網址拿得到回應（400、401，正常的「沒帶參數／憑證」）。在 Mac 上用 curl 確認：帶 `Origin: capacitor://localhost` 時回應沒有 `access-control-allow-origin`，帶 staging 網址時有。
    - 解法 A：伺服器的 `ALLOWED_ORIGINS`（同步服務與代理，GitHub Variables）加上 `capacitor://localhost`。不用改程式，但所有 Capacitor 的 App 都是這個來源（別人的 App 也能自稱），來源的檢查對 App 沒有保護力（本來就擋不住非瀏覽器的用戶端）。**沒有改**，由協調 session 和使用者決定。
    - 解法 B：App 裡開 `CapacitorHttp`（設定 `plugins.CapacitorHttp.enabled`，把 `fetch` 換成原生的），不經過 CORS，伺服器不用改；但串流（SSE，教練的回覆）在原生 HTTP 下可能不能一段一段收，要另外驗證。
+   - 混合（2026-11-30 使用者提：「對我們的 server 可以用 capacitor，但對其他會撞 CORS 的第三方……就用原生連線」）：可行，開發 session 建議用這個。App 裡的連線分兩條：預設照舊用 `fetch`（保留串流），只有列在清單上的主機改走原生 HTTP（`CapacitorHttp.request`，不全域換掉 `fetch`）。各服務的現況：
+     - 我們的同步服務、試用的代理：`ALLOWED_ORIGINS` 加 `capacitor://localhost` 後用 `fetch`（解法 A）。
+     - Anthropic（自己的 key）：預檢回 `access-control-allow-origin: *`（2026-11-30 從雲端 session 用 `Origin: capacitor://localhost` 實測），用 `fetch` 就可以，串流保留。
+     - Intervals.icu、Open-Meteo：網頁版本來就從瀏覽器直接呼叫；對 `capacitor://localhost` 是否也允許還沒測（雲端 session 連不到），要在 App 的測試頁加一項實測。
+     - OpenAI 相容的其他服務：各家不同，沒測；網址是使用者填的，可以失敗時提示，或一律走原生（失去串流）。
+     - Garmin 個人 API：瀏覽器被 CORS 擋（12.40 實測）→ 若之後做，走原生（條款要先問 Garmin，12.40）。
+     - 原生 HTTP 的限制：`CapacitorHttp` 等整個回應收完才回傳，串流（教練一段一段的回覆）不能用；所以 AI 的對話盡量留在 `fetch`。
    - 另外：人機驗證（Turnstile）的方塊在 `capacitor://localhost` 裡多半不能用（site key 只允許登記的網域、同步服務也檢查 token 的主機名稱），App 裡建立同步空間與配對時要另外處理。沒有驗證。
 5. **App Store 對健康資料存到雲端的規定：iCloud 不行；我們自己的伺服器沒有被禁止，要同意、說明、不做廣告或分析。**
    - 準則 5.1.3(ii)：「may not store personal health information in iCloud」。整份準則裡講到健康資料與 iCloud 的只有這一句；沒有禁止存在開發者自己的伺服器（但也沒有一句明確允許）。（[App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/)）
