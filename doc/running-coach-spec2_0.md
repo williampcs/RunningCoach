@@ -368,6 +368,7 @@
 | 2.0-draft | 2026-11-27 | staging 部署後的實測（12.50，分支 `dev/staging-smoke`）：`Deploy staging` 多一個 job「Smoke test staging」，網頁版部署完用 Playwright 對線上的 staging 跑 `tools/e2e/smoke-staging.cjs`（網頁版、版號、Staging 標示、功能開關、使用須知與隱私說明、先看看；同步服務與代理的 CORS、沒有憑證被拒、沒有人機驗證建立空間是 403），失敗時 workflow 是紅的；不拿 secrets，網址只讀 Variables（9.4） |
 | 2.0-draft | 2026-11-30 | iOS App 的試做（12.49，分支 `dev/ios-spike`）：`apps/ios/`（Capacitor 的專案、試做用的 Apple 健康外掛、App 內的測試頁、建置與重裝的說明）；五項結果：資料庫可行、Apple 健康免費帳號可讀但 Garmin 的資料很粗、passkey 要付費帳號、App 的來源被 CORS 擋（兩個解法）、健康資料不能放 iCloud（9.4） |
 | 2.0-draft | 2026-11-30 | iOS App 簡報：Garmin 的使用者先用 Apple 健康、Intervals.icu 當升級；App 連我們的服務用解法 A；討論 Garmin 的使用者怎麼拿到細的資料（12.49、12.51） |
+| 2.0-draft | 2026-11-30 | App 裡用試用帳號代替人機驗證的設計（只有設計，待協調 session 與安全 session 同意）：代理用私鑰簽 5 分鐘、用一次、不帶帳號的通行證，同步服務只拿公鑰驗；每月上限、和來源份額的順序、App 裡的說明 | 12.49、9.4 |
 
 ---
 
@@ -911,7 +912,7 @@ Discord 沒有表單，所有讀寫都得經過工具呼叫。網頁版有介面
     - **先寫設計，給協調 session 與安全 session 看過、同意之後才寫程式**：通行證的格式與簽章（代理與同步服務怎麼共用金鑰或公鑰、存在哪個 Secret）、有效時間、不能重放、每月上限、和現有的來源與網段份額（12.10）怎麼一起算。合併前安全 session 再確認一次。
     - 會改兩個服務（同步服務、代理）與新的 Secret：新的 Secret 的名稱與設定步驟寫進規格 12.19 的清單與 `doc/architecture.md`，值不進 repo，workflow 不印。
     - 排在「iOS App 的連線」之後（App 要先連得上同步服務與代理）；伺服器與網頁的部分可以先做、用模擬上游測。
-  - 狀態：待開發
+  - 狀態：開發中（開發 session「App 裡用試用帳號代替人機驗證」，分支 `dev/app-human-pass`）：設計寫在 12.49 的「App 裡用試用帳號代替人機驗證：設計」，等協調 session 與安全 session 同意後才寫程式
 
 - **iOS App 的連線：我們的服務加允許的來源，擋 CORS 的第三方走原生**（12.49 的「混合」；2026-11-30 使用者和 iOS 的開發 session 談出、請協調 session 確認後開單；架構 session 對我們的服務也建議解法 A）
   - 對應章節：12.49（第 4 點與「混合」）、12.10（同步服務的允許來源）、12.39（試用的代理）、`strategy-map.md` 的 iOS App 簡報（四個出口：核心不綁平台）。
@@ -6244,6 +6245,51 @@ Intervals.icu 登入（第二次推；設計先給協調 session 看過，2026-1
 - Garmin 的使用者經 Apple 健康太粗：建議「三步開始用」照舊（所有人都先用健康資料開始，摘要、每週的量、課表都能用），Intervals.icu 改成「升級」：Garmin 的使用者跑完第一趟後，App 提示「想要分圈、間歇的分析？用 Intervals.icu 登入一次」。教練依資料的細度說話（沒有分圈時不談分段，照現在沒有心率時的做法）。要注意：Intervals.icu 的登入要請它開放給所有使用者，朋友才登得進去；Garmin 經 Intervals.icu 的資料將來可能變空殼（12.40），直接接 Garmin 留到之後。
 - App 的來源被 CORS 擋：建議 A（`ALLOWED_ORIGINS` 加 `capacitor://localhost`），一條程式路徑、串流照常；來源的檢查本來就擋不住非瀏覽器的用戶端，伺服器靠的是憑證與頻率限制。改設定前請安全 session 看一下。B（原生 HTTP）要另外驗證串流，不建議。
 - App 裡的人機驗證：這一站的使用者都有邀請碼，建議建立同步空間時「有效的試用憑證」可以代替 Turnstile；伺服器只記每個帳號這個月建了幾個空間（計數），不記是哪個空間，不把帳號和空間連起來。公開時再決定 App Attest（Apple 的裝置證明）或放在我們網域上的驗證頁。
+
+**App 裡用試用帳號代替人機驗證：設計**（2026-11-30，開發 session「App 裡用試用帳號代替人機驗證」，分支 `dev/app-human-pass`；**只有設計，等協調 session 與安全 session 同意後才寫程式**；工作單見 9.4）
+
+目標：App 裡 Turnstile 跑不起來，有試用帳號的人改用「試用的代理發的短效通行證」通過同步服務的人機驗證那一步。網頁版照舊用 Turnstile；其他的檢查（來源與網段的份額、整個服務的寫入額度、換金鑰的簽章）都不變。
+
+1. 通行證的格式與簽章
+   - 非對稱的簽章：代理拿私鑰簽，同步服務只拿公鑰驗。同步服務那邊外洩也簽不出通行證。演算法用 ECDSA P-256＋SHA-256（核心的裝置簽章已經用它，Workers 與 Node 的 WebCrypto 都有），簽章是 64 bytes 的 r‖s。
+   - 格式：`hp1.<內容>.<簽章>`，兩段都是 base64url。內容是 JSON：`{"aud":"sync","act":"create-space"|"pair","iat":秒,"exp":秒,"jti":"16 bytes 亂數的 base64url","kid":"公鑰的代碼"}`。簽的是 `hp1.<內容>` 這一串的位元組。
+   - **不帶帳號的任何識別**（沒有帳號 id、憑證、裝置、邀請碼），也不帶同步空間或配對的資訊（代理不知道要建哪個空間）。`kid` 是公鑰 SHA-256 的前 8 bytes，只用來換金鑰時分辨哪一把。
+   - 同步服務驗：前綴、長度上限（1 KB）、`aud` 是 `sync`、`act` 和這一步完全相同（建立空間的通行證不能拿去開配對碼）、`kid` 是設定裡的一把、簽章對、`iat` 不晚於現在＋60 秒、`exp` 還沒到、`exp − iat` 不超過 5 分鐘。
+2. 金鑰放哪裡（值不進 repo，workflow 不印）
+   - 私鑰（PKCS#8 的 base64url）：GitHub Secrets `STAGING_HUMAN_PASS_SIGNING_KEY`，部署時以 `wrangler secret put HUMAN_PASS_SIGNING_KEY` 從 stdin 寫進 staging 的代理（和 `RATE_LIMIT_HASH_KEY` 同樣的寫法）。
+   - 公鑰（P-256 未壓縮點的 base64url）：GitHub Variables `STAGING_HUMAN_PASS_PUBLIC_KEY`（公開的，不是秘密），部署時寫成 staging 的同步服務的 `HUMAN_PASS_PUBLIC_KEYS`；可以放好幾把（逗號分隔），換金鑰時新舊並存一段時間。
+   - **staging 不退回用正式的**（和其他 `STAGING_*` 不同）：兩個環境要不同的金鑰，staging 拿到的通行證在正式的同步服務一定不能用。這次只接 staging；正式的 `HUMAN_PASS_SIGNING_KEY`／`HUMAN_PASS_PUBLIC_KEY` 等上正式時另外看。
+   - 沒有設定時：代理的發通行證回 503（`human_pass_unavailable`），同步服務不接受任何通行證（照舊只認 Turnstile）；部署不會因為沒設而失敗（這是選用的功能）。
+   - 產生：使用者在自己的電腦跑 `npx tsx tools/human-pass-keygen.ts`，印出私鑰與公鑰各一行，分別貼到 Secrets 與 Variables（不貼到對話）。
+3. 有效時間：5 分鐘（App 拿到就馬上用；網路慢或使用者在畫面上停一下也夠）。時鐘誤差容許 60 秒。
+4. 不能重放：同步服務收下通行證時把 `jti` 記在一個新的小表 `human_pass_used`（`jti`、`expires_at`），已經有的就拒絕（403 `human_check`，`reason: "used"`）；過期後由現有的排程清理（`maintain`）刪掉。不用現有的 `rate_limits` 表，因為它的時間窗是對齊整點的，跨窗會讓同一張再用一次。
+   - 這張表只有亂數與到期時間，沒有空間、來源或帳號；最多存 5 分鐘＋清理的間隔。算「伺服器多存東西」嗎：很小、短暫、不連到任何人，協調 session 判斷要不要先問架構 session。
+   - 先記 `jti` 再建立空間；建立失敗（服務已滿、衝突）時通行證也算用掉，App 再要一張（每月的上限有留餘裕）。
+5. 每月上限（數字請安全 session 定，下面是建議）
+   - 代理每個帳號每個月（UTC 的月，和預算同一個週期）：建立同步空間 3 張、開配對碼 10 張。一般人開始同步一次、加一兩台裝置；用到上限回 429（`human_pass_limit`，帶 `resets_at`）。
+   - 數字放在代理的 policy（`PROXY_POLICY` 的 `humanPassesPerMonth`），不用改程式就能調。
+   - 另外每個帳號每分鐘照現有的帳號次數限制；整個代理每個月一個總數（建議 100 張），擋住某一個帳號以外的意外。
+   - 試用帳號的預算用完、這個月的免費額度用完都不影響通行證（那是 AI 的額度）；帳號停用、刪除後不能再要。
+   - 同步服務那邊另外有整個服務每天收通行證的總數（建議 30 張，`sync:human-pass` 一天的計數）：私鑰萬一外洩，損害也有上限；超過時回 503 `human_check_unavailable`，網頁版的 Turnstile 不受影響。
+6. 不把帳號和同步空間連在一起
+   - 代理只存「這個帳號這個月要了幾張」（新的表 `human_pass_counts`：`account_id`、`period`、`create_space`、`pair`），不存每一張的時間、`jti` 或內容；刪除帳號時一起刪，過了月份和 `usage` 一起由 `purgeOld` 清。
+   - 同步服務只知道「這次有一張有效的通行證」，不知道是誰的；建立空間時存的東西和用 Turnstile 時完全一樣。
+   - 兩邊的日誌都不寫帳號 id 和通行證：代理只寫 `human pass issued: create-space`，同步服務只寫 `human check: pass ok／pass expired／pass used…`。
+   - 剩下的：兩邊的資料庫和平台的請求紀錄同時落到同一個人手上時，可以用時間大致對上（代理的計數沒有時間，但 Cloudflare 自己的請求紀錄有）。這和現在網頁版經代理對話、經同步服務同步的情況一樣，不另外處理。
+7. 和現有的來源與網段份額（12.10）怎麼一起算
+   - 通行證只代替 Turnstile 那一步；順序照舊：先只讀檢查每一層 → 算窄的層（/64、IPv4 的位址）→ **人機驗證（Turnstile 或通行證）** → 算寬的層（/56、/48、IPv4 的 /24）→ 整個服務的寫入額度（新的空間與配對碼只能用到一半）。通過通行證和通過 Turnstile 算的完全一樣，不多給、不少給。
+   - 換金鑰的新空間照舊不用人機驗證，也不用通行證。
+   - 標頭：通行證放 `x-human-pass`（同步服務的 CORS 允許的標頭加上它）。有 `x-human-pass` 時只看通行證（不對、過期、用過都是 403，不改去看 Turnstile）；沒有時照舊看 `x-turnstile`。同步服務沒有開人機驗證（本機、模擬服務）時兩個都不看。
+8. 代理的端點：`POST /v1/human-pass`，`Authorization: Bearer <試用憑證>`，內容 `{"action":"create-space"|"pair"}`。回 201 `{pass, expires_at, remaining}`；401／403 照現有的帳號驗證；429 `human_pass_limit`；503 `human_pass_unavailable`。回應 `cache-control: no-store`。
+9. App 裡（`apps/web` 的平台層）
+   - 判斷是不是在 App 裡：`capacitor:` 的來源（或 Capacitor 的 `isNativePlatform()`）；判斷寫在一個地方，核心不 import Capacitor。
+   - 在 App 裡、這個建置有開人機驗證時，**不先試 Turnstile**（它綁我們的網域，在 `capacitor://localhost` 裡多半是一直轉或失敗，讓人等著看錯誤沒有意義）：
+     - 有試用帳號：開始同步、開配對碼前向代理要一張這一步的通行證，放進 `x-human-pass` 送出（使用者看不到多一步）。到每月上限時說「這個月在 App 裡開始同步／配對的次數用完了，下個月 1 日恢復；也可以在網頁版開始同步，再到 App 用復原碼還原」。
+     - 沒有試用帳號：不顯示人機驗證的方塊，改說明「在 App 裡開始同步要先用邀請碼啟用免費試用；或在網頁版開始同步，再到 App 用復原碼還原」，附到試用設定的按鈕。用復原碼還原、加入同步（用別台開的配對碼）照常。
+   - 網頁版的行為完全不變（`verify-human-check` 照舊通過）。
+10. 驗收（同工作單）：同步服務的單元測試（有效的可以；過期、還沒生效、用過、別的步驟的、別的金鑰簽的、改過內容的、格式不對的不行；有 `x-human-pass` 時不改看 Turnstile；沒有通行證也沒有 token 照舊 403；每天的總數；份額的順序和 Turnstile 一樣）；代理的單元測試（要通行證要有效的帳號、停用的不行、每月上限、總數、沒有金鑰時 503、通行證裡沒有帳號的東西、刪帳號時計數一起刪）；E2E（模擬上游，開著模擬的 Turnstile）：App 的情境（假裝 `capacitor:` 的來源）用試用帳號開始同步與配對、沒有試用帳號時看到說明；`verify-human-check`；`npm test`、`npm run typecheck`。
+
+要同意的點：演算法與「私鑰只在代理」、Secret／Variable 的名稱與 staging 不退回正式、5 分鐘、`human_pass_used` 這張短暫的表、每月 3／10 張與兩個總數（100／月、30／天）、App 裡不先試 Turnstile。
 
 ### 12.50 測試的分工：少讓使用者重跑（2026-11-27，已決定）
 
