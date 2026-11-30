@@ -40,6 +40,8 @@ SMOKE_WEB_URL=<staging 的網址> SMOKE_SYNC_URL=<staging 同步服務的網址>
 
 `SMOKE_HUMAN_CHECK=1` 只在同步服務開著人機驗證時給（沒開時送出那個請求會真的建立一個空的同步空間）；`SMOKE_COMMIT` 給了時先等 staging 換成那個 commit；`SMOKE_VERSION` 改期望的版號。其他的變數與每一項檢查寫在檔頭。不建立同步空間、不開配對碼、不打模型。
 
+外部請求只把真的送出去的算失敗：Cloudflare 會在頁面插入 Web Analytics 的 beacon，被 CSP 擋下的只在 log 寫一行 note（KI-054）。
+
 ## 腳本
 
 | 腳本 | 驗證 |
