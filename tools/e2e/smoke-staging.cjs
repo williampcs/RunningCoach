@@ -168,10 +168,24 @@ async function checkApp(browser) {
   // 新的使用者：設定精靈的第一頁（精靈蓋住整個畫面，標題列與 Staging 提醒在下面跳過精靈的那一頁檢查）
   const view = { width: 390, height: 844, scheme: "light" };
   let page = await newPage(browser, view);
+  // 外部請求：真的送出去、拿到回應的才算（external）；被 CSP 擋下的只記下來（blockedByCsp）。
+  // Cloudflare Pages 會在頁面插入 Web Analytics 的 beacon（static.cloudflareinsights.com），專案的 Web Analytics 與 RUM 關著也一樣（Cloudflare 已知的問題）；
+  // CSP 只允許本站的程式，瀏覽器不會載入它（Playwright 回報 request 之後 requestfailed「csp」）
   const external = [];
-  page.on("request", (r) => {
+  const blockedByCsp = [];
+  const isExternal = (r) => {
     const u = new URL(r.url());
-    if (u.protocol.startsWith("http") && u.origin !== ORIGIN) external.push(u.origin);
+    return u.protocol.startsWith("http") && u.origin !== ORIGIN ? u.origin : null;
+  };
+  page.on("response", (r) => {
+    const origin = isExternal(r.request());
+    if (origin) external.push(origin);
+  });
+  page.on("requestfailed", (r) => {
+    const origin = isExternal(r);
+    if (!origin) return;
+    if (/csp/i.test(r.failure()?.errorText ?? "")) blockedByCsp.push(origin);
+    else external.push(origin);
   });
   await page.goto(WEB.href);
   await page.locator(".wizard-page[data-step=welcome]").waitFor({ timeout: 30000 });
@@ -197,6 +211,7 @@ async function checkApp(browser) {
   if (!check.demo) problems.push(`先看看：對話 ${demoChat}、計畫 ${demoPlan}、紀錄 ${demoHistory}、選手 ${demoProfile}`);
   check.demoNoRequests = external.length === 0;
   if (external.length) problems.push(`先看看送出了外部請求：${[...new Set(external)].join(" ")}`);
+  if (blockedByCsp.length) console.log(`note: CSP 擋下了外部的程式（沒有載入）：${[...new Set(blockedByCsp)].join(" ")}`);
   await page.context().close();
 
   // 已經設定過的人（跳過精靈）：標題列是 Staging、上方的 Staging 提醒、版號；設定頁最下面的完整版號、功能開關全開（staging 一律全開，規格 12.25）
