@@ -4,7 +4,7 @@
  */
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { Db, newDeviceIdentity, newRootKey, SyncApi, SyncEngine } from "@running-coach/core";
+import { Db, newDeviceIdentity, newRootKey, SyncApi, SyncEngine, memoryRekeyKeyStore } from "@running-coach/core";
 import { SqlRateLimiter } from "@running-coach/core/rate-limit";
 import { openNodeSqlite, type NodeSqliteDriver } from "@running-coach/sqlite-node";
 
@@ -176,6 +176,7 @@ describe("人機驗證（Turnstile）", () => {
     const engine = new SyncEngine(db, api, root, () => now, {
       identity: await newDeviceIdentity(),
       label: () => ({ name: "A", platform: "test" }),
+      rekeyKey: memoryRekeyKeyStore(),
       onRootChanged: async (r) => void (root = r),
     });
     await expect(engine.ensureSpace()).rejects.toMatchObject({ status: 403, message: "人機驗證沒有通過或已經過期，請再試一次" });
@@ -223,9 +224,14 @@ describe("容量", () => {
     await create(1, "198.51.100.1", handler);
     await create(2, "198.51.100.1", handler);
     expect((await call("POST", `/v1/spaces/${space(1)}/changes`, { handler, body: { items: [item(1, 700)] } })).status).toBe(200);
-    // 換金鑰的新空間（直接寫進儲存，代表舊空間的裝置建立的）
-    await store.createSpace(space(3), await sha256(TOKEN), null, space(1));
-    expect((await call("POST", `/v1/spaces/${space(3)}/changes`, { handler, body: { items: [item(1, 700)] } })).status).toBe(200);
+    // 換金鑰的新空間（直接寫進儲存，代表舊空間的裝置建立的）；複製要由開始換金鑰的那台送
+    const starter = await newDeviceIdentity();
+    const pub = { id: starter.id, signPub: starter.signPub, boxPub: starter.boxPub, label: "x", legacy: false };
+    await store.addDevice(space(1), pub);
+    await store.createSpace(space(3), await sha256(TOKEN), null, space(1), null, starter.id);
+    await store.addDevice(space(3), pub);
+    const signed = new SyncApi("http://sync.test", (input, init) => handler(new Request(input as string, init)));
+    await signed.request("POST", `/v1/spaces/${space(3)}/changes`, { items: [item(1, 700)] }, { device: starter });
     expect(await call("POST", `/v1/spaces/${space(2)}/changes`, { handler, body: { items: [item(1, 700)] } })).toMatchObject({ status: 503 });
   });
 });

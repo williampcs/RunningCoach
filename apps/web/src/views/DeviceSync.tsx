@@ -33,6 +33,7 @@ import { defaultDeviceLabel, deleteDeviceIdentity, loadDeviceIdentity } from "..
 import { checkPassword, lockEnabled } from "../settings";
 import { clearRemoved, deviceName, deviceTime, removedHere } from "./DeviceAlerts";
 import { PrivacyLink } from "./PrivacyLink";
+import { EXPIRY_TEXT, expiredSince, MANY_RECORDS, rekeyDaysLeft, rekeyKeyStore } from "../device-sync";
 
 interface Slot {
   newPub: string;
@@ -511,6 +512,68 @@ function cooldownLeft(devices: SyncDevices | null): number {
   return devices ? Math.max(0, devices.cooldownUntil - devices.serverTime) : 0;
 }
 
+/** 雲端的備份的保存期限 */
+function ExpiryNote() {
+  return <p className="small muted expiry-note">{EXPIRY_TEXT}</p>;
+}
+
+const SHARE_LABEL = "把 API key 與 Intervals.icu 的連線也帶到其他裝置";
+
+/** 帶不帶 key 的說明（ⓘ） */
+function ShareKeysInfo() {
+  return (
+    <InfoTip label="帶到其他裝置的說明">
+      <ul>
+        <li>和其他同步的資料一樣，在這台加密後才送出；同步服務只存加密後的內容，我們解不開。</li>
+        <li>保護只跟最弱的那台一樣：在開了密碼鎖的這台填的 key，到了沒開密碼鎖的裝置上是明文。每台都開密碼鎖比較安全。</li>
+        <li>一台改了 key，另一台同步後跟著換；換了 AI 服務或服務網址、或兩台都改過時，會先問你要用哪一份。資料流向每台自己確認。</li>
+        <li>取消勾選會刪掉雲端的那一份，每台留著自己現在的。所有裝置都照同一個設定。</li>
+        <li>免費試用每台各一個，不跟著帶。</li>
+      </ul>
+    </InfoTip>
+  );
+}
+
+/** 同步設定裡：這個同步空間要不要帶 key（規格 12.47） */
+function ShareKeysToggle() {
+  const { secretSync, toast } = useApp();
+  // 按下去馬上顯示新的狀態（存好之前）
+  const [changing, setChanging] = useState<boolean | null>(null);
+  if (secretSync.share === null) return null;
+  async function change(on: boolean) {
+    setChanging(on);
+    try {
+      await secretSync.setShare(on);
+      toast(on ? "API key 與 Intervals.icu 的連線會帶到其他裝置。" : "已刪掉雲端的 key，之後不再帶到其他裝置。");
+    } catch (e) {
+      toast(`沒有改成：${errorText(e)}`);
+    } finally {
+      setChanging(null);
+    }
+  }
+  const on = changing ?? secretSync.share;
+  return (
+    <>
+      <p className="row share-keys">
+        <label className="check">
+          <input type="checkbox" checked={on} disabled={changing !== null} onChange={(e) => void change(e.target.checked)} />
+          {SHARE_LABEL}
+        </label>
+        <ShareKeysInfo />
+      </p>
+      {!on && <p className="small muted share-keys-hint">沒有勾：換手機或加入新裝置時，API key 與 Intervals.icu 要在那台重新填。</p>}
+      {on && changing === null && !secretSync.shareAgreed && !secretSync.shareAsk && (
+        <p className="row share-keys-hint">
+          <span className="small muted">這台的 key 沒有帶上去（別台的照樣拿得到）。</span>
+          <button className="text" onClick={() => void secretSync.answerShare(true)}>
+            這台也帶
+          </button>
+        </p>
+      )}
+    </>
+  );
+}
+
 /**
  * 裝置清單（規格 12.27）：每台的名稱、加入與最後同步的時間、「這台」；改名、移除、換金鑰.
  * 最後同步的時間是伺服器記的，不靠各台自己寫
@@ -606,6 +669,7 @@ function DeviceList({
           </li>
         ))}
       </ul>
+      <ExpiryNote />
       {error && <div className="notice error">{error}</div>}
       {wait > 0 && (
         <p className="small notice info cooldown-note">
@@ -617,9 +681,71 @@ function DeviceList({
           只換金鑰
         </button>
         <InfoTip label="移除與換金鑰">
-          移除某台時會換一把新的同步金鑰與復原碼：留下的裝置下次同步自動換過去，不用重新配對；被移除的那台之後連不上，下次打開時清掉它的同步金鑰與 API key（訓練資料留在那台，由那台的人決定清除或匯出）。懷疑復原碼外流時按「只換金鑰」。已經被下載的資料收不回來。
+          移除某台時，那台馬上不能再同步；接著換一把新的同步金鑰與復原碼（資料多時要好幾天，每天自動接著做）：留下的裝置換好後自動換過去，不用重新配對；被移除的那台之後連不上，下次打開時清掉它的同步金鑰、API key 與 Intervals.icu 的連線（訓練資料留在那台，由那台的人決定清除或匯出）。懷疑復原碼外流時按「只換金鑰」。已經被下載的資料收不回來。
         </InfoTip>
       </div>
+    </div>
+  );
+}
+
+/**
+ * 換金鑰的狀態（規格 12.10）：剛移除的那台已經不能同步；進行中的進度；今天的額度用完時今天完成幾筆、大約再幾天、明天打開時自動接著做
+ */
+function RekeyStatus({ onCancel }: { onCancel: () => void }) {
+  const { rekey } = useApp();
+  const { pending, busy, progress, removed, otherInProgress, takeover } = rekey;
+  if (otherInProgress && !busy && !pending) {
+    return (
+      <div className="notice info rekey-status" role="status">
+        <p>另一台正在換金鑰，這台先不開始。</p>
+        <p className="small muted">要改由這台重新開始，另一台換到一半的會取消，那時給的新復原碼也會失效。</p>
+        <div className="actions">
+          <button onClick={() => void rekey.replaceOther()}>改由這台換</button>
+        </div>
+      </div>
+    );
+  }
+  if (!busy && !pending && !removed && !takeover) return null;
+  const removedText = removed ? `已經移除「${deviceName(removed)}」，那台已經進不來。` : pending?.removed.length ? "已經移除，那台已經進不來。" : null;
+  const counts = pending ?? takeover;
+  const waiting = counts && !busy && counts.resumeAt > Date.now();
+  const days = counts ? rekeyDaysLeft(counts) : null;
+  // 給了新的復原碼、還沒確認存好（還沒移除）
+  const notStarted = pending && !busy && pending.codeGiven && pending.removed.length === 0;
+  const locked = pending && pending.removed.length > 0;
+  return (
+    <div className="notice info rekey-status" role="status">
+      {removedText && <p>{removedText}</p>}
+      {busy && <p>{progress ? rekeyProgressText(progress) : "換金鑰中…"}</p>}
+      {notStarted && <p>移除還沒開始：新的復原碼還沒確認存好。</p>}
+      {!notStarted && waiting && (
+        <p>
+          剩下的資料會在背景搬完：今天完成 {counts.done}／{counts.total} 筆{days ? `，大約再 ${days} 天` : ""}，明天打開時會自動接著做。
+        </p>
+      )}
+      {!notStarted && counts && !busy && !waiting && <p>換金鑰還沒完成（已完成 {counts.done}／{counts.total} 筆）。</p>}
+      {takeover && !busy && <p className="small muted">這台用新的復原碼接手換金鑰；換好之前不能加入新的裝置。</p>}
+      {pending && !busy && (
+        <>
+          <p className="small muted">
+            {locked
+              ? "資料都還在，這幾天照常同步，只是換好之前不能加入新的裝置。已經移除了裝置，這次換金鑰只能完成。"
+              : "資料都還在，這幾天照常同步，只是換好之前不能加入新的裝置。"}
+          </p>
+          <div className="actions">
+            {!waiting && !notStarted && (
+              <button onClick={() => void rekey.resume()}>
+                接著換金鑰
+              </button>
+            )}
+            {!locked && (
+              <button className="text" onClick={onCancel}>
+                放棄換金鑰
+              </button>
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -627,9 +753,9 @@ function DeviceList({
 /** 換金鑰的進度 */
 function rekeyProgressText(p: RekeyProgress): string {
   if (p.step === "fetch") return "換金鑰中：取回雲端的資料…";
-  if (p.step === "copy") return `換金鑰中：用新的金鑰重新加密（${p.done}／${p.total} 筆）…`;
+  if (p.step === "copy") return `正在用新的金鑰重新加密資料：${p.done}／${p.total} 筆…`;
   if (p.step === "wait") return `換金鑰中：資料比較多，同步服務請我們等一下（約 ${p.seconds < 90 ? `${p.seconds} 秒` : `${Math.ceil(p.seconds / 60)} 分鐘`}），之後會自動接著做…`;
-  if (p.step === "rekey") return "換金鑰中：移除與換金鑰…";
+  if (p.step === "rekey") return "換金鑰中：送出換金鑰…";
   return "換金鑰中：改用新的金鑰…";
 }
 
@@ -643,9 +769,9 @@ function rekeyError(e: unknown, what: string): string {
 
 /** 設定頁的多裝置同步（規格 12.10） */
 export function DeviceSyncCard({ onLock }: { onLock: () => void }) {
-  const { settings, updateSettings, deviceSync, trialSync, testMode, pairFromLink, clearPairFromLink, coach, devicesFocus } = useApp();
+  const { settings, updateSettings, deviceSync, rekey: rekeying, testMode, pairFromLink, clearPairFromLink, coach, devicesFocus, secretSync } = useApp();
   const [mode, setMode] = useState<
-    "idle" | "verify" | "start" | "join" | "confirmAdd" | "add" | "restore" | "confirmCode" | "showCode" | "confirmRemove" | "confirmRekey" | "newCode"
+    "idle" | "verify" | "start" | "join" | "confirmAdd" | "add" | "restore" | "confirmCode" | "showCode" | "confirmRemove" | "confirmRekey" | "newCode" | "removeCode"
   >("idle");
   /** 要移除的那台（規格 12.27） */
   const [target, setTarget] = useState<SyncDevice | null>(null);
@@ -653,10 +779,10 @@ export function DeviceSyncCard({ onLock }: { onLock: () => void }) {
   const [code, setCode] = useState<string | null>(null);
   const [newRoot, setNewRoot] = useState<Uint8Array | null>(null);
   const [saved, setSaved] = useState(false);
+  /** 開始同步時：API key 與 Intervals.icu 的連線也帶到其他裝置（規格 12.47；先預設不勾，使用者自己選） */
+  const [shareKeys, setShareKeys] = useState(false);
   const [restoreText, setRestoreText] = useState("");
   const [busy, setBusy] = useState(false);
-  /** 換金鑰進行到哪裡（資料多時要一段時間） */
-  const [progress, setProgress] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "error" | "warn"; text: string } | null>(null);
   const card = useRef<HTMLElement>(null);
 
@@ -710,7 +836,7 @@ export function DeviceSyncCard({ onLock }: { onLock: () => void }) {
       const root = newRootKey();
       // 裝置模式：新的空間一開始就只接受登記過的裝置，並登記這台
       const device = deviceSync.devicesMode
-        ? { identity: await loadDeviceIdentity(), label: () => defaultDeviceLabel(), onRootChanged: async () => undefined }
+        ? { identity: await loadDeviceIdentity(), label: () => defaultDeviceLabel(), onRootChanged: async () => undefined, rekeyKey: rekeyKeyStore }
         : null;
       await new SyncEngine(coach.db, deviceSync.api!, root, undefined, device).ensureSpace(humanToken);
       setNewRoot(root);
@@ -737,7 +863,7 @@ export function DeviceSyncCard({ onLock }: { onLock: () => void }) {
       await deviceSync.api!.request("GET", `/v1/spaces/${keys.space}/changes?since=0&limit=1`, undefined, keys.token).catch((e: unknown) => {
         if (e instanceof SyncApiError && e.state === "devices_required") return;
         if (e instanceof SyncApiError && e.status === 410) throw new Error("這組復原碼已經換掉了（另一台換過金鑰）。請用新的復原碼，或用配對加入。");
-        throw new Error(e instanceof SyncApiError && e.status === 404 ? "雲端找不到這組復原碼的資料（可能已經刪除）。" : errorText(e));
+        throw new Error(e instanceof SyncApiError && e.status === 404 ? "雲端找不到這組復原碼的資料（可能已經刪除，或所有裝置 12 個月都沒有同步而過期）。" : errorText(e));
       });
       await saveKey(root);
       setMode("idle");
@@ -753,7 +879,12 @@ export function DeviceSyncCard({ onLock }: { onLock: () => void }) {
     if (ask && !confirm("停止這台的同步？這台的資料保留，雲端與其他裝置不受影響；之後可以用配對或復原碼再加入。")) return;
     // 裝置模式：從裝置清單移除自己，這台的裝置金鑰也刪掉（下次加入是新的裝置）
     if (deviceSync.devicesMode) {
-      await deviceSync.engine?.leave();
+      try {
+        await deviceSync.engine?.leave();
+      } catch (e) {
+        setMessage({ kind: "error", text: errorText(e) });
+        return;
+      }
       await deleteDeviceIdentity();
     } else await deviceSync.engine?.forget();
     await saveKey(null);
@@ -761,7 +892,7 @@ export function DeviceSyncCard({ onLock }: { onLock: () => void }) {
     setMessage({ kind: "ok", text: "這台已停止同步。" });
   }
 
-  /** 雲端已經在別台刪除：用這台重新開始（新的金鑰與復原碼），這台的資料會送上去 */
+  /** 雲端的備份不在了（過期或在別台刪除）：用這台重新開始（新的金鑰與復原碼），這台的資料會送上去 */
   async function restartHere() {
     await deviceSync.engine?.forget();
     await saveKey(null);
@@ -784,39 +915,89 @@ export function DeviceSyncCard({ onLock }: { onLock: () => void }) {
     }
   }
 
-  /** 移除某台並換金鑰，或只換金鑰（規格 12.27）；成功後顯示新的復原碼 */
+  /**
+   * 移除某台並換金鑰，或只換金鑰（規格 12.27）. 移除馬上生效；換金鑰資料多時可以跨好幾天（規格 12.10），
+   * 換好時（可能是之後自動接著做完的）顯示新的復原碼
+   */
   async function rekey(remove: SyncDevice | null) {
-    setBusy(true);
     setMode("idle");
     setMessage(null);
-    try {
-      // 免費試用的帳號（規格 12.44）：換之前記下現在的復原密鑰，換好之後換一把新的（被移除的那台知道的舊的就不能用）
-      const rotateTrial = await trialSync.beforeRekey();
-      // 使用者確認時看到的清單：換金鑰時的清單和它不同就停止，請使用者重新確認
-      const root = await deviceSync.engine!.rekey(
-        remove ? [remove.id] : [],
-        deviceSync.devices?.devices.map((d) => d.id),
-        (p) => setProgress(rekeyProgressText(p)),
-      );
-      await rotateTrial(root);
+    // 使用者確認時看到的清單：換金鑰時的清單和它不同就停止，請使用者重新確認
+    const expected = deviceSync.devices?.devices.map((d) => d.id);
+    if (remove) {
+      // 移除之前先給新的復原碼：存好之後才移除（這台換到一半不見了，用它還原的裝置可以接手完成）
+      const root = await rekeying.prepare(remove, expected);
+      if (!root) {
+        setTarget(null);
+        return;
+      }
       setCode(await recoveryCode(root));
       setSaved(false);
-      setMode("newCode");
-      // 移除的那台在免費試用裡有自己的憑證：同步的移除管不到，提醒到試用的裝置清單也移除
-      if (remove && settings.llmMode === "proxy" && settings.proxy.token.trim()) {
-        setMessage({ kind: "warn", text: "那台如果也用免費試用，請到「AI 教練」的裝置清單也移除它。" });
-      }
-      void deviceSync.run();
-    } catch (e) {
-      setMode("idle");
-      setMessage({ kind: "error", text: rekeyError(e, remove ? "移除" : "換金鑰") });
-      // 清單變了：重新取一次，讓使用者看到現在有哪些裝置再決定
-      void deviceSync.run();
-    } finally {
-      setBusy(false);
-      setProgress(null);
-      setTarget(null);
+      setMode("removeCode");
+      return;
     }
+    await rekeying.start(null, expected);
+  }
+
+  /** 新的復原碼存好了：移除並接著換金鑰 */
+  async function removeAfterCode(remove: SyncDevice) {
+    setMode("idle");
+    setCode(null);
+    setTarget(null);
+    await rekeying.start(
+      remove,
+      deviceSync.devices?.devices.map((d) => d.id),
+    );
+    // 移除的那台在免費試用裡有自己的憑證：同步的移除管不到，提醒到試用的裝置清單也移除（換金鑰完成的說明一起寫）
+    if (settings.llmMode === "proxy" && settings.proxy.token.trim()) {
+      setMessage((current) => ({
+        kind: "warn",
+        text: `${current?.kind === "ok" ? current.text : ""}那台如果也用免費試用，請到「AI 教練」的裝置清單也移除它。`,
+      }));
+    }
+  }
+
+  // 換金鑰完成、新的復原碼移除時已經給過；或這台用新的復原碼接手做完
+  useEffect(() => {
+    if (rekeying.finishedQuietly) {
+      rekeying.clearFinished();
+      const done = "換金鑰完成。新的復原碼就是移除時存好的那一組，舊的已經失效。";
+      // 免費試用的提醒（removeAfterCode 設的）保留在後面
+      setMessage((current) => (current?.kind === "warn" ? { kind: "warn", text: `${done}${current.text}` } : { kind: "ok", text: done }));
+    }
+    if (rekeying.takeoverDone) {
+      rekeying.clearTakeoverDone();
+      setMessage({ kind: "ok", text: "換金鑰完成：這台接手做完了，留下的裝置下次同步會自動換過去。" });
+    }
+  }, [rekeying]);
+
+  // 換金鑰完成（剛剛按的，或之後自動接著做完的）：顯示新的復原碼
+  useEffect(() => {
+    const root = rekeying.finished;
+    if (!root) return;
+    rekeying.clearFinished();
+    void recoveryCode(root).then((text) => {
+      setCode(text);
+      setSaved(false);
+      setMode("newCode");
+    });
+  }, [rekeying]);
+
+  // 換金鑰失敗：照原因說明
+  useEffect(() => {
+    if (!rekeying.error) return;
+    setMessage({ kind: "error", text: rekeyError(rekeying.error, rekeying.removed ? "移除" : "換金鑰") });
+    rekeying.clearError();
+  }, [rekeying]);
+
+  async function cancelRekey() {
+    if (
+      !confirm(
+        "放棄這次的換金鑰？已經移除的裝置維持移除；舊的同步金鑰與復原碼繼續用。要再換金鑰時從頭開始；換好之前不能加入新的裝置。",
+      )
+    )
+      return;
+    await rekeying.cancel();
   }
 
   async function showCode() {
@@ -836,22 +1017,33 @@ export function DeviceSyncCard({ onLock }: { onLock: () => void }) {
           這是你的<strong>復原碼</strong>。所有裝置都不見時，只能靠它取回同步的資料；連我們也沒有辦法幫你找回。請截圖、印出來，或存進密碼管理器。
         </p>
         <code className="recovery-code">{code}</code>
+        <ExpiryNote />
         <label className="check">
           <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
           我已經把復原碼存好了
         </label>
+        <p className="row share-keys">
+          <label className="check">
+            <input type="checkbox" checked={shareKeys} onChange={(e) => setShareKeys(e.target.checked)} />
+            {SHARE_LABEL}
+          </label>
+          <ShareKeysInfo />
+        </p>
         <div className="row">
           <button
             className="primary"
             disabled={!saved}
             onClick={() =>
-              void saveKey(newRoot).then(() => {
-                // 被移除的這台用自己的資料重新開始：不再顯示「已移除」
-                clearRemoved();
-                setMode("idle");
-                setNewRoot(null);
-                setMessage({ kind: "ok", text: "已開啟同步。要加入另一台時，在那台按「加入已經在同步的裝置」。" });
-              })
+              void secretSync
+                .setShare(shareKeys)
+                .then(() => saveKey(newRoot))
+                .then(() => {
+                  // 被移除的這台用自己的資料重新開始：不再顯示「已移除」
+                  clearRemoved();
+                  setMode("idle");
+                  setNewRoot(null);
+                  setMessage({ kind: "ok", text: "已開啟同步。要加入另一台時，在那台按「加入已經在同步的裝置」。" });
+                })
             }
           >
             開始同步
@@ -899,17 +1091,23 @@ export function DeviceSyncCard({ onLock }: { onLock: () => void }) {
   } else if (deviceSync.enabled && deviceSync.gone) {
     body = (
       <>
-        <div className="notice warn">
-          <span>
-            <strong>雲端的同步資料已經在另一台刪除。</strong>這台的資料都還在，只是不再同步；舊的復原碼也不能用了。
-          </span>
+        <div className="notice warn sync-gone">
+          {expiredSince(deviceSync.lastAt) ? (
+            <span>
+              <strong>雲端的備份過期了。</strong>所有裝置 12 個月都沒有同步，雲端的備份已經刪除。這台的資料都還在，只是不再同步；舊的復原碼也不能用了。
+            </span>
+          ) : (
+            <span>
+              <strong>雲端的備份已經不在了</strong>（可能在另一台刪除了）。這台的資料都還在，只是不再同步；舊的復原碼也不能用了。
+            </span>
+          )}
         </div>
         <p className="small">
-          要繼續同步的話，用這台重新開始：會產生新的同步金鑰與復原碼，這台的資料送上去之後，其他裝置再用配對加入（加入前先在那台停止同步）。
+          要繼續同步的話，用這台的資料重新建立：會產生新的雲端備份與復原碼，這台的資料送上去之後，其他裝置要重新配對加入（加入前先在那台停止同步）。
         </p>
         <div className="row wrap">
           <button className="primary" disabled={busy} onClick={() => void restartHere()}>
-            用這台重新開始同步
+            用這台的資料重新建立
           </button>
           <button onClick={() => void stopHere(false)}>停止這台的同步</button>
         </div>
@@ -932,11 +1130,13 @@ export function DeviceSyncCard({ onLock }: { onLock: () => void }) {
           <span>在電腦、手機之間同步選手資料、賽事、課表、自評與對話。</span>
           <InfoTip label="同步哪些資料">
             <ul>
-              <li>同步選手資料、賽事、課表、每日自評、和教練的對話，以及跑步的體感與分析。跑步紀錄本身每台各自從 Intervals.icu 抓；API key 不同步，每台各自填。</li>
+              <li>同步選手資料、賽事、課表、每日自評、和教練的對話，以及跑步的體感與分析。跑步紀錄本身每台各自從 Intervals.icu 抓。</li>
+              <li>API key 與 Intervals.icu 的連線：開始同步時可以選要不要也帶到其他裝置，一樣加密後才送出。免費試用每台各一個，不跟著帶。</li>
               <li>
                 資料在這台加密後才送出，同步服務只存加密後的內容，看不到也解不開；解開用的金鑰只在你的裝置上。這台已有的資料會和雲端的合併。同步服務存了什麼見
                 <PrivacyLink />。
               </li>
+              <li>{EXPIRY_TEXT}</li>
             </ul>
           </InfoTip>
         </p>
@@ -974,7 +1174,36 @@ export function DeviceSyncCard({ onLock }: { onLock: () => void }) {
             </button>
           </div>
         )}
-        {mode === "newCode" ? (
+        {mode === "removeCode" && target ? (
+          <div className="pairing new-code remove-code">
+            <div className="notice info">
+              <span>
+                移除「{deviceName(target)}」之前，先存好<strong>新的復原碼</strong>。移除之後舊的復原碼就不能加入新的裝置；這台換金鑰換到一半如果不見了，用這組新的復原碼還原的裝置會接手做完。
+              </span>
+            </div>
+            <code className="recovery-code">{code}</code>
+            <label className="check">
+              <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
+              我已經把新的復原碼存好了
+            </label>
+            <div className="row">
+              <button className="primary" disabled={!saved} onClick={() => void removeAfterCode(target)}>
+                存好了，移除
+              </button>
+              <button
+                className="text"
+                onClick={() => {
+                  setMode("idle");
+                  setCode(null);
+                  setTarget(null);
+                  void rekeying.cancel();
+                }}
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        ) : mode === "newCode" ? (
           <div className="pairing new-code">
             <div className="notice ok">
               <span>
@@ -1002,7 +1231,9 @@ export function DeviceSyncCard({ onLock }: { onLock: () => void }) {
         ) : mode === "confirmRemove" && target ? (
           <ConfirmIdentity
             purpose="remove"
-            risk={`移除「${deviceName(target)}」：它之後連不上同步，下次打開時清掉它的同步金鑰與 API key（訓練資料留在那台）。同時會換一把新的同步金鑰與復原碼，舊的復原碼失效；留下的裝置自動換過去，不用重新配對。它已經下載的資料收不回來。`}
+            risk={`移除「${deviceName(target)}」：它之後連不上同步，下次打開時清掉它的同步金鑰、API key 與 Intervals.icu 的連線（訓練資料留在那台）。同時會換一把新的同步金鑰與復原碼，舊的復原碼失效；留下的裝置自動換過去，不用重新配對。${
+              (deviceSync.last?.total ?? 0) > MANY_RECORDS ? `你有 ${deviceSync.last!.total} 筆資料：資料比較多時要好幾天才會在背景搬完；移除會馬上生效。` : ""
+            }它已經下載的資料收不回來；它也已經有同步過的 API key 與 Intervals.icu 的連線：裝置弄丟或被偷時，到 AI 服務的後台撤銷、換一把新的 key，到 Intervals.icu 中斷連結或重新產生 key。`}
             onConfirmed={() => void rekey(target)}
             onCancel={() => {
               setMode("idle");
@@ -1041,6 +1272,7 @@ export function DeviceSyncCard({ onLock }: { onLock: () => void }) {
             </p>
             <code className="recovery-code">{code}</code>
             <AutoHideNote {...codeAutoHide} />
+            <ExpiryNote />
             {deviceSync.devicesMode ? (
               <p className="muted small">懷疑復原碼外流：按裝置清單下面的「只換金鑰」，舊的復原碼就失效，其他裝置自動換過去（已經被同步走的資料收不回來）。</p>
             ) : (
@@ -1061,11 +1293,13 @@ export function DeviceSyncCard({ onLock }: { onLock: () => void }) {
           </div>
         ) : (
           <>
-            {busy && <p className="muted small">{progress ?? (target ? "移除並換金鑰中…" : "處理中…")}</p>}
+            {busy && <p className="muted small">處理中…</p>}
+            <RekeyStatus onCancel={() => void cancelRekey()} />
+            {!(deviceSync.devicesMode && deviceSync.devices) && <ExpiryNote />}
             {deviceSync.devicesMode && deviceSync.devices && (
               <DeviceList
                 devices={deviceSync.devices}
-                busy={busy || deviceSync.busy}
+                busy={busy || deviceSync.busy || rekeying.busy}
                 onRemove={(d) => {
                   setMessage(null);
                   setTarget(d);
@@ -1078,6 +1312,7 @@ export function DeviceSyncCard({ onLock }: { onLock: () => void }) {
                 }}
               />
             )}
+            <ShareKeysToggle />
             <div className="actions">
               <button disabled={deviceSync.busy} onClick={() => void deviceSync.run()}>
                 {deviceSync.busy ? "同步中…" : "立即同步裝置"}

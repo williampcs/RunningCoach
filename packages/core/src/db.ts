@@ -5,6 +5,7 @@ import type { ImportRecord } from "./activity-files/convert";
 import { dropCoveredFileOthers } from "./activity-files/store";
 import { keepScore, maybeSameRun, sameRun } from "./dedupe";
 import { sportOfType } from "./sports";
+import { coverManualOthers, deleteManualActivity, listManualActivities, writeManualActivity, type ManualActivity, type ManualActivityInput } from "./manual-activities";
 import { INJURY_SIDE_LABELS, INJURY_STATUS_LABELS, parseInjurySports, parsePainScores, withScore, type Injury, type InjurySide, type InjuryStatus, type PainScore } from "./injuries";
 import type { PlannedSession, PlanStyle, SelfChange, SessionDraft, SessionStatus } from "./plan";
 import type { RaceOutcome } from "./races";
@@ -46,13 +47,26 @@ import type {
  * 18：planned_sessions.self_change（選手自己改短、換成輕鬆：原本的內容、改成什麼、原因，規格 12.34 第 3 點 B）
  * 19：workouts.sync_id、updated_at（手動新增的跑步：跨裝置不變的 id 與修改時間，規格 12.36「沒有手錶也能用」）
  * 20：trial_accounts（免費試用的帳號掛進加密的同步：代理的網址、帳號、加密過的復原密鑰，規格 12.44 第 1 步）
+ * 21：synced_secrets（API key 與 Intervals.icu 的連線跟著加密的同步：名稱、加密過的內容、改的時間，規格 12.47）
+ * 22：沒有紀錄的課的回報（手動記的活動，規格 12.48）：workouts 與 other_activities 的 session_id（回報的是哪一堂課的 sync_id）、
+ *     completion（做到多少：done、partial、changed），other_activities.updated_at（手動記的才有）
  */
-export const SCHEMA_VERSION = 20;
+export const SCHEMA_VERSION = 22;
 
 /** 同步裡的免費試用帳號（規格 12.44 第 1 步）；box 要用同步金鑰解開（device-sync/trial-account.ts） */
 export interface TrialAccountRecord {
   account: string;
   proxy_url: string;
+  box: string;
+  updated_at: string;
+}
+
+/**
+ * 同步裡的 API key 與 Intervals.icu 的連線（規格 12.47）：name 是 llm、intervals，box 要用同步金鑰解開（device-sync/synced-secret.ts）；
+ * share 是這個同步空間要不要帶 key（box 是 on／off，不是秘密）. updated_at 是那台改 key 的時間（最後改的為準）
+ */
+export interface SyncedSecretRecord {
+  name: string;
   box: string;
   updated_at: string;
 }
@@ -303,6 +317,12 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS trial_accounts (
     account     TEXT PRIMARY KEY,
     proxy_url   TEXT NOT NULL,
+    box         TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+  );
+  -- API key 與 Intervals.icu 的連線（規格 12.47）：box 是用同步金鑰加密的內容（同步的 sk: 紀錄），只有同一組同步金鑰的裝置解得開
+  CREATE TABLE IF NOT EXISTS synced_secrets (
+    name        TEXT PRIMARY KEY,
     box         TEXT NOT NULL,
     updated_at  TEXT NOT NULL
   );
@@ -620,6 +640,15 @@ export class Db {
         if (!workoutCols19.has(col)) await d.exec(`ALTER TABLE workouts ADD COLUMN ${col} TEXT`);
       }
       await d.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_workouts_sync_id ON workouts(sync_id)");
+      // --- Migration: 沒有紀錄的課的回報（schema 22，規格 12.48）：回報的是哪一堂課、做到多少 ---
+      const workoutCols22 = await columns("workouts");
+      for (const col of ["session_id", "completion"]) {
+        if (!workoutCols22.has(col)) await d.exec(`ALTER TABLE workouts ADD COLUMN ${col} TEXT`);
+      }
+      const otherCols22 = await columns("other_activities");
+      for (const col of ["session_id", "completion", "updated_at"]) {
+        if (!otherCols22.has(col)) await d.exec(`ALTER TABLE other_activities ADD COLUMN ${col} TEXT`);
+      }
 
       await d.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     });
@@ -664,6 +693,27 @@ export class Db {
 
   async deleteTrialAccount(account: string): Promise<void> {
     await this.run("DELETE FROM trial_accounts WHERE account=?", [account]);
+  }
+
+  // ---------------------------------------------------------------------------
+  // synced_secrets（API key 與 Intervals.icu 的連線跟著加密的同步，規格 12.47）
+  // ---------------------------------------------------------------------------
+
+  listSyncedSecrets(): Promise<SyncedSecretRecord[]> {
+    return this.all<SyncedSecretRecord>("SELECT name, box, updated_at FROM synced_secrets ORDER BY name");
+  }
+
+  /** updated_at 由呼叫的給（那台改 key 的時間，不是存進來的時間）：兩台都改過時以它比誰比較新 */
+  async saveSyncedSecret(record: SyncedSecretRecord): Promise<void> {
+    await this.run(
+      "INSERT INTO synced_secrets (name, box, updated_at) VALUES (?, ?, ?)" +
+        " ON CONFLICT(name) DO UPDATE SET box=excluded.box, updated_at=excluded.updated_at",
+      [record.name, record.box, record.updated_at],
+    );
+  }
+
+  async deleteSyncedSecret(name: string): Promise<void> {
+    await this.run("DELETE FROM synced_secrets WHERE name=?", [name]);
   }
 
   // ---------------------------------------------------------------------------
@@ -1137,7 +1187,7 @@ export class Db {
 
   async getPlannedSessions(planId: number): Promise<PlannedSession[]> {
     const rows = await this.all<SessionRow>(
-      "SELECT id, plan_id, date, kind, title, steps, purpose, success, fallback, status, note, sport, done_at, edited_at, self_change FROM planned_sessions WHERE plan_id=? ORDER BY position",
+      "SELECT id, plan_id, date, kind, title, steps, purpose, success, fallback, status, note, sport, done_at, edited_at, self_change, sync_id FROM planned_sessions WHERE plan_id=? ORDER BY position",
       [planId],
     );
     return rows.map(sessionOf);
@@ -1145,7 +1195,7 @@ export class Db {
 
   async getPlannedSession(id: number): Promise<PlannedSession | null> {
     const row = await this.get<SessionRow>(
-      "SELECT id, plan_id, date, kind, title, steps, purpose, success, fallback, status, note, sport, done_at, edited_at, self_change FROM planned_sessions WHERE id=?",
+      "SELECT id, plan_id, date, kind, title, steps, purpose, success, fallback, status, note, sport, done_at, edited_at, self_change, sync_id FROM planned_sessions WHERE id=?",
       [id],
     );
     return row ? sessionOf(row) : null;
@@ -1675,16 +1725,24 @@ export class Db {
   async removeOtherActivitiesMissing(seenIds: string[], since: string, until: string): Promise<void> {
     const placeholders = seenIds.map(() => "?").join(", ");
     await this.run(
-      // 匯入的檔案（file:）不是 Intervals.icu 來的，不跟著它刪
-      `DELETE FROM other_activities WHERE date >= ? AND date <= ? AND intervals_id NOT LIKE 'file:%'${seenIds.length ? ` AND intervals_id NOT IN (${placeholders})` : ""}`,
+      // 匯入的檔案（file:）與手動記的（manual:）不是 Intervals.icu 來的，不跟著它刪
+      `DELETE FROM other_activities WHERE date >= ? AND date <= ? AND intervals_id NOT LIKE 'file:%' AND intervals_id NOT LIKE 'manual:%'${seenIds.length ? ` AND intervals_id NOT IN (${placeholders})` : ""}`,
       [since, until, ...seenIds],
     );
   }
 
-  /** 最近 N 天跑步以外的運動，新的在前 */
-  getOtherActivities(days: number): Promise<OtherActivity[]> {
+  /**
+   * 最近 N 天跑步以外的運動，新的在前. 手動記的（沒有紀錄的課的回報，規格 12.48）和裝置的同一天、同一種運動的一筆重疊時，
+   * 只留裝置的那筆（資料多），手動記的體感、備註、回報的課在裝置那筆沒有時帶過去（只在讀取時，不改資料；裝置的那筆不見了，手動的又會出現）
+   */
+  async getOtherActivities(days: number): Promise<OtherActivity[]> {
+    return coverManualOthers(await this.getOtherActivityRows(days));
+  }
+
+  /** 最近 N 天跑步以外的運動的原樣（含被裝置的紀錄蓋過的手動紀錄） */
+  getOtherActivityRows(days: number): Promise<OtherActivity[]> {
     return this.all<OtherActivity>(
-      "SELECT o.intervals_id, o.date, o.type, o.duration_min, o.distance_km, o.avg_hr, o.training_load, o.raw_json, f.perceived_effort, f.subjective_notes, s.summary" +
+      "SELECT o.intervals_id, o.date, o.type, o.duration_min, o.distance_km, o.avg_hr, o.training_load, o.raw_json, o.session_id, o.completion, f.perceived_effort, f.subjective_notes, s.summary" +
         " FROM other_activities o LEFT JOIN activity_feedback f ON f.intervals_id = o.intervals_id LEFT JOIN activity_summaries s ON s.intervals_id = o.intervals_id WHERE o.date >= ? ORDER BY o.date DESC",
       [addDays(this.clock.today(), -days)],
     );
@@ -1699,11 +1757,59 @@ export class Db {
   /** 跑步以外的一筆運動（含回報的體感）；找不到時為 null */
   async getOtherActivity(intervalsId: string): Promise<OtherActivity | null> {
     const rows = await this.all<OtherActivity>(
-      "SELECT o.intervals_id, o.date, o.type, o.duration_min, o.distance_km, o.avg_hr, o.training_load, o.raw_json, f.perceived_effort, f.subjective_notes, s.summary" +
+      "SELECT o.intervals_id, o.date, o.type, o.duration_min, o.distance_km, o.avg_hr, o.training_load, o.raw_json, o.session_id, o.completion, f.perceived_effort, f.subjective_notes, s.summary" +
         " FROM other_activities o LEFT JOIN activity_feedback f ON f.intervals_id = o.intervals_id LEFT JOIN activity_summaries s ON s.intervals_id = o.intervals_id WHERE o.intervals_id = ?",
       [intervalsId],
     );
     return rows[0] ?? null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 手動記的活動（沒有紀錄的課的回報，規格 12.48）
+  // ---------------------------------------------------------------------------
+
+  /** 一堂課的 sync_id；還沒有時補上（同步時才補，回報要先有才能連過去）. 找不到課是 null */
+  async sessionSyncId(sessionId: number): Promise<string | null> {
+    await this.run("UPDATE planned_sessions SET sync_id = lower(hex(randomblob(16))) WHERE id=? AND sync_id IS NULL", [sessionId]);
+    const row = await this.get<{ sync_id: string }>("SELECT sync_id FROM planned_sessions WHERE id=?", [sessionId]);
+    return row?.sync_id ?? null;
+  }
+
+  /** 手動記一筆活動（manual-activities.ts）；回傳 sync_id */
+  addManualActivity(input: ManualActivityInput): Promise<string> {
+    const d = this.driver;
+    return this.tx(async () => {
+      const id = String((await d.all("SELECT lower(hex(randomblob(16))) AS id"))[0]!.id);
+      await writeManualActivity(d, id, input, this.stamp());
+      return id;
+    });
+  }
+
+  /** 改手動記的那一筆（跑步還是跑步、其他運動還是其他運動）；找不到時回傳 false */
+  updateManualActivity(syncId: string, input: ManualActivityInput): Promise<boolean> {
+    const d = this.driver;
+    return this.tx(async () => {
+      const found = (await listManualActivities(d, { syncId }))[0];
+      if (!found) return false;
+      const sport = found.sport === "run" || input.sport === "run" ? found.sport : input.sport;
+      await writeManualActivity(d, syncId, { ...input, sport }, this.stamp());
+      return true;
+    });
+  }
+
+  /** 刪掉手動記的那一筆；找不到時回傳 false */
+  deleteManualActivity(syncId: string): Promise<boolean> {
+    return this.tx(() => deleteManualActivity(this.driver, syncId));
+  }
+
+  /** 手動記的一筆；找不到時是 null */
+  async getManualActivity(syncId: string): Promise<ManualActivity | null> {
+    return (await this.serial(() => listManualActivities(this.driver, { syncId })))[0] ?? null;
+  }
+
+  /** 回報某一堂課（planned_sessions.sync_id）的手動紀錄，最近改的在前 */
+  getManualActivitiesForSession(session: string): Promise<ManualActivity[]> {
+    return this.serial(() => listManualActivities(this.driver, { session }));
   }
 
   /** 騎車等其他運動的體感與感受（運動回報）；兩個都是 null 時刪掉 */
@@ -1803,3 +1909,4 @@ export class Db {
     await this.run("DELETE FROM pending_subjective WHERE date < ?", [addDays(this.clock.today(), -7)]);
   }
 }
+

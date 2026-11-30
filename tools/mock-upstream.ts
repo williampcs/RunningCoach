@@ -28,9 +28,10 @@
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
+import { SqlRateLimiter } from "@running-coach/core/rate-limit";
 import { openNodeSqlite } from "@running-coach/sqlite-node";
 
-import { createSyncHandler } from "../apps/sync/src/handler";
+import { createSyncHandler, maintain } from "../apps/sync/src/handler";
 import { handleIntervalsToken, isIntervalsTokenPath } from "../apps/sync/src/intervals-token";
 import { SyncStore } from "../apps/sync/src/store";
 import { fakeTurnstileFetch, TEST_SECRET_PASS } from "../apps/sync/src/turnstile-testing";
@@ -369,8 +370,11 @@ function noHrPlan() {
   };
 }
 
-/** weeksAgo 週以前的課表（「之前的週」與自己改課的 E2E 用）：課都在今天以前，所以有檢查器的提醒，附上理由存 */
-function pastPlan(weeksAgo: number) {
+/**
+ * weeksAgo 週以前的課表（「之前的週」與自己改課的 E2E 用）：課都在今天以前，所以有檢查器的提醒，附上理由存.
+ * multisport：工具有交叉訓練的 sport 時（多運動的開關開著），週五加一堂肌力（從「之前的週」回報用，規格 12.48）
+ */
+function pastPlan(weeksAgo: number, multisport = false) {
   const weekday = (new Date(`${today()}T00:00:00Z`).getUTCDay() + 6) % 7;
   const day = (offset: number) => daysAgo(weekday + 7 * weeksAgo - offset);
   const easy = (date: string, title: string, minutes: number) => ({ date, kind: "easy", title, steps: [{ duration_min: minutes, target: { hr: "easy" } }], purpose: "有氧基礎", success: "心率不超過輕鬆跑上限" });
@@ -393,6 +397,7 @@ function pastPlan(weeksAgo: number) {
         fallback: "改成 40 分鐘輕鬆跑",
       },
       // 2 週前的長跑排得比假資料長（24 km 只跑了約 16 km）：「之前的週」看得到部分達成
+      ...(multisport ? [{ date: day(4), kind: "strength", title: "週五的肌力", steps: [{ duration_min: 25, note: "深蹲、臀橋、核心" }], purpose: "減少受傷", success: "動作確實" }] : []),
       { date: day(6), kind: "long", title: "長跑", steps: [{ distance_km: weeksAgo === 2 ? 24 : 16, target: { pace: "E" } }], purpose: "耐力", success: "後半段配速不掉" },
     ],
   };
@@ -563,6 +568,11 @@ function reply(body: { messages: Message[]; system?: string | Block[]; tools?: u
     if (lastText.includes("尚未儲存") && lastText.includes("跑步與騎車")) {
       return [toolUse("save_training_plan", cyclingPlan(false, true))];
     }
+    // 沒有紀錄的課的回報（規格 12.48）：看完課表後把今天的肌力記成「做了一部分」
+    const strength = lastText.match(/\[session_id=(\d+)\][^\n]*今天的肌力/);
+    if (/肌力做完了/.test(asked) && strength && !lastText.includes("已記下「")) {
+      return [toolUse("report_session", { session_id: Number(strength[1]), completion: "partial", perceived_effort: 5, subjective_notes: "棒式少做一組" })];
+    }
     if (lastText.includes("✅ 是今天的活動")) {
       return [toolUse("save_workout", { perceived_effort: 7, subjective_notes: "腿有點重" })];
     }
@@ -596,6 +606,7 @@ function reply(body: { messages: Message[]; system?: string | Block[]; tools?: u
     return [toolUse("save_activity_feedback", { perceived_effort: 4, subjective_notes: "（模擬）輕鬆", sport: "ride" })];
   }
   if (/改成 400 m × 8/.test(lastText)) return [toolUse("get_training_plan")];
+  if (/肌力做完了/.test(lastText)) return [toolUse("get_training_plan")];
   // 工具呼叫前先寫一句英文（staging 試用的回饋，規格 12.38）：參數寫 2.5 秒，介面不能把那句當成回覆顯示
   // 想很久才回（介面的「還在處理，有點久」）：思考 6 秒
   if (/想久一點/.test(lastText)) return [{ type: "text", text: "（模擬回覆）想好了。這週照原本的課表練，週四的閾值課照常，週日的長跑維持輕鬆的配速，有不舒服再跟我說。", thinkMs: 6000 }];
@@ -604,7 +615,7 @@ function reply(body: { messages: Message[]; system?: string | Block[]; tools?: u
     return [toolUse("save_training_plan", cyclingPlan(/只騎車/.test(lastText)))];
   }
   // 之前的週（規格 12.34）：測試模式的假資料（每週 3 次：週二輕鬆、週四強度、週日長跑）對得上的過去 10 週課表，週三多一堂不會有紀錄的
-  if (/前幾週的課表/.test(lastText)) return Array.from({ length: 10 }, (_, i) => toolUse("save_training_plan", pastPlan(10 - i)));
+  if (/前幾週的課表/.test(lastText)) return Array.from({ length: 10 }, (_, i) => toolUse("save_training_plan", pastPlan(10 - i, hasMultisport(body.tools))));
   // 量不到心率的選手（沒有手錶，規格 12.36）：今天一堂輕鬆跑（手動記的那趟對得上），完成的標準用說話測試
   if (/排.*課表|幫我排/.test(lastText) && systemText.includes("心率：量不到")) return [toolUse("save_training_plan", noHrPlan())];
   if (/排.*課表|幫我排/.test(lastText)) return [toolUse("save_training_plan", samplePlan(lastText, hasMultisport(body.tools), systemText))];
@@ -829,19 +840,54 @@ async function streamOpenAI(res: ServerResponse, content: Block[], usage: Usage,
   res.end();
 }
 
-// 多裝置同步服務：和正式的同一份程式，資料只在記憶體裡，重新啟動就清空
-const syncStore = new SyncStore(openNodeSqlite(":memory:"));
+// 多裝置同步服務：和正式的同一份程式，資料只在記憶體裡，重新啟動就清空.
+// MOCK_SYNC_REKEY_WRITES：換金鑰的複製每天的額度（列數，規格 12.10）；有給時開頻率限制，
+// POST /mock-sync/next-day（可帶 ?rekeyWrites=）把同步服務的時間往後推到下一個 UTC 日（E2E 測跨天的換金鑰）；
+// POST /mock-sync/shift?days=N 往後推 N 天並跑一次定時維護
+const syncDriver = openNodeSqlite(":memory:");
+let syncShift = 0;
+const syncClock = () => new Date(Date.now() + syncShift);
+const syncStore = new SyncStore(syncDriver, syncClock);
 await syncStore.init();
+const rekeyWritesEnv = Number(process.env.MOCK_SYNC_REKEY_WRITES);
+const syncLimiter = Number.isFinite(rekeyWritesEnv) && rekeyWritesEnv > 0 ? new SqlRateLimiter(syncDriver, () => syncClock().getTime()) : undefined;
+if (syncLimiter) await syncLimiter.init();
+let syncRekeyWrites = rekeyWritesEnv;
 // 冷卻期（規格 12.27）預設和正式的一樣 24 小時；E2E 用 MOCK_SYNC_COOLDOWN_MS 縮短
 const syncCooldown = Number(process.env.MOCK_SYNC_COOLDOWN_MS);
 // 人機驗證（規格 12.10）：MOCK_TURNSTILE=1 時照 Turnstile 官方的測試金鑰驗證（一定通過的 secret、不連網路）；
 // 網頁版用測試的 site key 建置，E2E 把 Turnstile 的腳本換成假的（tools/e2e/README.md）
-const syncHandle = createSyncHandler({
-  store: syncStore,
-  allowedOrigins: ["*"],
-  cooldownMs: Number.isFinite(syncCooldown) && syncCooldown >= 0 && process.env.MOCK_SYNC_COOLDOWN_MS ? syncCooldown : undefined,
-  turnstile: process.env.MOCK_TURNSTILE === "1" ? { secret: TEST_SECRET_PASS, fetch: fakeTurnstileFetch() } : undefined,
-});
+const makeSyncHandle = () =>
+  createSyncHandler({
+    store: syncStore,
+    allowedOrigins: ["*"],
+    cooldownMs: Number.isFinite(syncCooldown) && syncCooldown >= 0 && process.env.MOCK_SYNC_COOLDOWN_MS ? syncCooldown : undefined,
+    turnstile: process.env.MOCK_TURNSTILE === "1" ? { secret: TEST_SECRET_PASS, fetch: fakeTurnstileFetch() } : undefined,
+    ...(syncLimiter ? { rateLimiter: syncLimiter, dailyWrites: 10_000_000, rateLimits: { rekeyWrites: syncRekeyWrites } } : {}),
+  });
+let syncHandle = makeSyncHandle();
+
+function syncNextDay(req: IncomingMessage, res: ServerResponse) {
+  const url = new URL(req.url ?? "/", "http://localhost");
+  const now = syncClock().getTime();
+  syncShift += Math.floor(now / 86_400_000 + 1) * 86_400_000 + 60_000 - now;
+  const writes = Number(url.searchParams.get("rekeyWrites"));
+  if (Number.isFinite(writes) && writes > 0) syncRekeyWrites = writes;
+  syncHandle = makeSyncHandle();
+  res.writeHead(200, { "content-type": "application/json", "access-control-allow-origin": "*" });
+  res.end(JSON.stringify({ shiftMs: syncShift }));
+}
+
+// POST /mock-sync/shift?days=N：同步服務的時間往後推 N 天，接著跑一次定時維護（E2E 測 12 個月沒有連線的空間到期刪除）.
+// 網頁那邊的時間也要一起往後撥（簽章的時間要在前後 5 分鐘內）
+async function syncShiftDays(req: IncomingMessage, res: ServerResponse) {
+  const url = new URL(req.url ?? "/", "http://localhost");
+  const days = Number(url.searchParams.get("days"));
+  if (Number.isFinite(days) && days > 0) syncShift += days * 86_400_000;
+  const result = await maintain(syncStore);
+  res.writeHead(200, { "content-type": "application/json", "access-control-allow-origin": "*" });
+  res.end(JSON.stringify({ shiftMs: syncShift, ...result }));
+}
 
 function proxySync(req: IncomingMessage, res: ServerResponse, path: string) {
   const chunks: Buffer[] = [];
@@ -918,6 +964,8 @@ function record(kind: "llm" | "weather", body: unknown) {
 }
 
 createServer((req, res) => {
+  if (req.url?.startsWith("/mock-sync/next-day") && req.method === "POST" && syncLimiter) return syncNextDay(req, res);
+  if (req.url?.startsWith("/mock-sync/shift") && req.method === "POST") return void syncShiftDays(req, res);
   if (req.url?.startsWith("/sync/")) return proxySync(req, res, req.url.slice("/sync".length));
   const send = (status: number, payload: unknown) => {
     res.writeHead(status, { "content-type": "application/json", ...CORS });

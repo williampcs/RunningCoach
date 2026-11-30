@@ -65,6 +65,7 @@ flowchart LR
 | `apps/web` | 網頁版：React 介面、瀏覽器的資料庫驅動（sqlite-wasm 跑在 Web Worker） | 6,200 |
 | `apps/discord` | Discord bot：讀 `.env`、把 Discord 的訊息與指令接到核心 | 300 |
 | `apps/sync` | 多裝置同步服務：Cloudflare Worker + D1（本機開發用 Node 版） | 500 |
+| `apps/ios` | iOS App 的試做（規格 12.49）：Capacitor 把 `apps/web` 的建置包成 App，加上試做用的 Apple 健康外掛與測試頁；建置在使用者的 Mac（`apps/ios/README.md`） | 400 |
 | `apps/proxy` | 免費試用的代理：邀請碼、每天的則數、每人與合計的每月預算、固定的模型；Cloudflare Worker + D1（本機開發用 Node 版） | 1,100 |
 | `tools/` | 模擬上游（`mock-upstream.ts`，本機開發與實測用）、網頁實測腳本（`e2e/`）、各種本機用的小工具（共用的讀 zip 與 FIT 在 `lib/fit.ts`）、模型對照＋高風險問題的測試（`model-eval.ts` 與 `model-eval/`：假的選手資料＋核心的教練，只連 AI，規格 12.43） | |
 | `doc/` | 規格、KI 紀錄、這份架構說明 | |
@@ -163,10 +164,12 @@ sequenceDiagram
 | 資料 | 存在哪裡 | 會同步到其他裝置嗎 |
 |---|---|---|
 | 對話、選手資料、賽事、課表、跑步紀錄、恢復資料、記住的事…… | 資料庫（SQLite，瀏覽器的 OPFS） | 只有 App 裡才有的部分會（見下面） |
-| API key、AI 的設定、Intervals.icu 的 key 或登入的 token（規格 12.37）、時區、天氣的城市 | 瀏覽器的 localStorage（可以用密碼鎖加密 API key 與 token） | 不會 |
+| API key、AI 的設定、Intervals.icu 的 key 或登入的 token（規格 12.37）、時區、天氣的城市 | 瀏覽器的 localStorage（可以用密碼鎖加密 API key 與 token）；每樣 key 在這台的同步狀態在 `running-coach.secret-stamps.v1`（只有時間與旗標） | 設定本身不會；API key 與 Intervals.icu 的連線在開同步、勾了「帶到其他裝置」（預設不勾）時另外同步（下一列） |
+| 跟著同步的 API key 與 Intervals.icu 的連線（規格 12.47） | 資料庫的 `synced_secrets`（名稱 `llm`／`intervals`、用同步金鑰再加密一次的內容、那台改的時間；`share` 是這個同步空間要不要帶，on／off） | 會（`sk:llm`、`sk:intervals`、`sk:share`）；新的裝置同步後套進自己的設定（密碼鎖開著時用那台的密碼加密後才存） |
 | 教練動態「知道了」、收起等小狀態、確認過的使用須知版本、還沒收起的就醫提示 | localStorage | 不會 |
 | 從 Intervals.icu 來的跑步、恢復資料、其他運動 | 資料庫 | 不會：每台自己去 Intervals.icu 抓 |
 | 手動記的跑步（沒有手錶也能用，規格 12.36） | 資料庫 | 會（整筆，`mw:`） |
+| 回報沒有紀錄的課時記的活動（規格 12.48）：跑步在 `workouts`、其他運動在 `other_activities`（`manual:`） | 資料庫 | 會（整筆，`ma:`） |
 | 匯入的活動檔（FIT、GPX、TCX、zip，規格 12.40）：只存摘要，檔案本身不存、不上傳 | 資料庫 | 會（跑步 `fw:`、其他運動 `fo:`，整筆的摘要） |
 | 多裝置同步的雲端副本 | Cloudflare D1，加密後的內容 | 這就是同步本身 |
 | 免費試用的憑證（規格 12.39） | localStorage 的設定（`proxy.token`，密碼鎖開著時加密；`proxy.account` 是帳號代號） | 不會：每台一個自己的憑證 |
@@ -202,6 +205,8 @@ erDiagram
   conversations ||--o| summaries : "covers_up_to_id：摘要整理到哪一則"
   conversations ||--o| conversations : "reply_to：回覆哪一則（存摘錄）"
   pending_subjective }o--o| workouts : "同步時依日期配對"
+  workouts }o--o| planned_sessions : "session_id = sync_id：回報那堂課時手動記的跑步"
+  other_activities }o--o| planned_sessions : "session_id = sync_id：回報那堂課時手動記的其他運動"
   activity_feedback |o--o| other_activities : "intervals_id：騎車等的體感"
   activity_summaries |o--o| other_activities : "intervals_id：騎後分析"
   races }o--o| other_activities : "result_activity = intervals_id：單車賽事當天那趟"
@@ -221,6 +226,7 @@ erDiagram
 - `workout_summaries`：教練對每一趟的分析，同一趟可能有多次（補填體感後重新分析），讀的時候取最新的。
 - `workout_distinct`：選手說「不是同一趟」的兩筆，之後不再提醒或合併。
 - `pending_subjective`：手錶還沒上傳時先暫存的跑後感受，同步時依日期合併進 `workouts`。
+- 沒有紀錄的課的回報（schema 22，規格 12.48，`manual-activities.ts`）：選手回報手錶沒記到的課時，「做了什麼」存成一筆手動的活動，帶那堂課的 `sync_id`（`session_id`）與做到多少（`completion`：`done`／`partial`／`changed`）。跑步存進 `workouts`（`source` 是 `manual`、有 `sync_id` 與 `session_id`，距離可以沒有），其他運動存進 `other_activities`（`intervals_id` 是 `manual:`＋sync_id、`updated_at`），體感與備註在 `activity_feedback`（和其他運動的回報同一處）。課上照舊記 `done_at`。比對（`matchWeek`）先找連到那堂課的紀錄、以選手說的做到多少為準；紀錄頁、累積、負荷（沒有心率時用時間 × 體感）、教練讀紀錄都經過原本的查詢。和裝置的同一趟：其他運動同一天、同一種運動的一筆就只留裝置的（`coverManualOthers`，只在讀取時合併、體感與回報的課帶過去）；跑步照手動跑步的規則由教練動態問。Intervals.icu 的「來源已刪除」不動 `manual:`。
 - 匯入的活動檔（規格 12.40「讀 FIT 檔」）：跑步存進 `workouts`（`source` 是 `file`，`sync_id` 是「運動＋開始時間到分鐘」的雜湊，同一個檔再匯或兩台各匯一次都是同一個），其他運動存進 `other_activities`（`intervals_id` 是 `file:`＋同一個雜湊）。`raw_json` 用和 Intervals.icu 一樣的欄位名稱（`source: "FILE"`、開始時間、經過與移動時間、距離、心率、爬升、`device_name`、分圈；知道心率區間時算好的 `icu_hr_zone_times` 與 `hr_zones_source`），只有摘要、沒有每秒的資料。和 Intervals.icu 的同一趟：跑步照原本的時間重疊規則合併（`Db.importFileActivity`）；其他運動匯入時有就不存，之後同步進來的同一趟刪掉檔案那筆、體感與分析搬過去（`dropCoveredFileOthers`）。Intervals.icu 的「來源已刪除」不動匯入的。
 - `other_activities`：跑步以外的運動（騎車、游泳、肌力），不算跑量；同步時整批更新、跟著來源的刪除（匯入的檔案 `file:` 除外）。多運動開著時，騎車也是一級的運動：配對單車的課、紀錄頁的騎車卡片、單車的檢查器規則都讀它。
 - `activity_feedback`：騎車等其他運動的體感與感受（運動回報，schema 13）。`other_activities` 每次同步整批更新，回報另外存才不會被蓋掉；用 `intervals_id` 對應，那趟還沒同步到這台也先存著。
@@ -229,7 +235,7 @@ erDiagram
 - **負荷與體能疲勞**（`load.ts`，規格 12.37）：每一趟的負荷有 Intervals.icu 算好的就用，沒有時依心率（hrSS）、配速（rTSS，只有跑步）或體感估，都是 TSS 的尺度；體能（42 天）與疲勞（7 天）是每天負荷合計的指數平均，有 Intervals.icu 的值時照舊用它的。估負荷的依據（各運動量到的最大心率與閾值心率、靜止心率、閾值配速）由 `training-values.ts` 的 `loadContextOf` 組好，放在 `TrainingValues.loadContext`，紀錄卡片與檢查器用同一份。都是算出來的，不存進資料庫。
 - `wellness`：手錶的恢復資料（靜息心率、HRV、睡眠），一天一筆。
 - `daily_checkins`：選手每天的自評（精神、痠痛、睡眠，1–5 分）。
-- `source_snapshots`：同步時存的 Intervals.icu 設定與最佳配速曲線，算訓練數值用：`run_settings`（跑步的閾值心率、區間）、`sport_settings`（各運動的設定：騎車的閾值心率、心率區間、FTP、功率區間等，只留閾值與區間，規格 12.24）、`pace_curve`；另有 `unavailable_activities`（最近 14 天拿不到內容的活動〔空殼〕的 id、日期與原本的來源，看板提示用，KI-048）。
+- `source_snapshots`：同步時存的 Intervals.icu 設定與最佳配速曲線，算訓練數值用：`run_settings`（跑步的閾值心率、區間）、`sport_settings`（各運動的設定：騎車的閾值心率、心率區間、FTP、功率區間等，只留閾值與區間，規格 12.24）、`pace_curve`；`activity_coverage`（這台從 Intervals.icu 抓過哪些日期的跑步與其他運動，同步、匯入完整歷史、之前的週的補抓後加上；之前的週判斷「這台沒有這段時間的紀錄」，規格 12.34）；`activity_fetch`（這台上次抓紀錄的時間與最近一次的錯誤，自動抓的間隔與設定的訓練紀錄用，規格 12.34）；`activity_fetch`（這台上次抓紀錄的時間與最近一次的錯誤，自動抓的間隔與設定的訓練紀錄用，規格 12.34）；另有 `unavailable_activities`（最近 14 天拿不到內容的活動〔空殼〕的 id、日期與原本的來源，看板提示用，KI-048）。
 
 **課表**
 - `training_plans`：一週一份。舊的文字課表只有 `content`；結構化的課表另有 `week_start`、`style`（固定或彈性）、`reason`、`outline`（之後幾週的大綱）、`notes`（檢查器的提醒與教練的理由）。`is_active` 標記還在用的。
@@ -243,7 +249,8 @@ erDiagram
 - `sync_state`：上次同步時每一筆的雜湊、伺服器序號與版本號，用來判斷哪些要送出、拒絕被倒回的舊版本。
 - `sync_pending`：別台傳來、但這台還沒有對應紀錄的（例如那趟跑步還沒從 Intervals.icu 抓到）。
 - `trial_accounts`（schema 20，規格 12.44 第 1 步）：同步的 `ta:` 紀錄在這台的樣子：帳號、代理的網址、加密過的復原密鑰（`box`，要有同步金鑰才解得開）、修改時間。
-- `sync_meta`：同步空間的 id 等設定。換金鑰（規格 12.27）時清掉 `sync_state` 與 `sync_meta`、留著 `sync_pending`，在新的空間重新開始。
+- `synced_secrets`（schema 21，規格 12.47）：同步的 `sk:` 紀錄在這台的樣子：名稱、加密過的內容（`box`，要有同步金鑰才解得開；`share` 這一筆是 on／off）、那台改的時間。
+- `sync_meta`：同步空間的 id 等設定；換到一半的換金鑰的進度（`rekey_pending`：新空間、複製到哪裡、幾點之後接著做，規格 12.10）。新的同步金鑰不在資料庫：網頁版和同步金鑰一起存在設定的 secrets（密碼鎖開著時加密）。「匯出資料庫」匯出的是複製的一份，`sync_meta` 只留不含金鑰的鍵（`apps/web/src/db/export-copy.ts`）。換金鑰（規格 12.27）完成時清掉 `sync_state` 與 `sync_meta`、留著 `sync_pending`，在新的空間重新開始。
 
 ## 多裝置同步的資料
 
@@ -261,23 +268,25 @@ erDiagram
 | `w:跑步 id`、`ws:跑步 id`、`wd:兩筆跑步 id` | 某一趟跑步上的體感、教練的分析、「不是同一趟」（跑步 id：`i`＋Intervals.icu 的活動 id、`s`＋Strava 的 id，手動新增的是 `m`＋sync_id、匯入的檔案是 `f`＋sync_id） |
 | `mw:sync_id` | 手動新增的一趟跑步，整筆（日期、距離、時間、平均心率、配速、體感與感受、修改時間；schema 19，舊版不認得，不套用也不刪）；體感在這裡，不另外送 `w:` |
 | `fw:sync_id`、`fo:雜湊` | 匯入的活動檔（規格 12.40）：跑步整筆（日期、距離、時間、心率、配速、爬升、卡路里、`raw_json` 的摘要、體感與感受、修改時間；跑步 id 是 `f`＋sync_id）、其他運動整筆（日期、類型、時間、距離、平均心率、`raw_json`；體感與分析照舊用 `af:`、`as:`，id 是 `file:雜湊`）。套用時這台已經有同一趟的：跑步標成重複、其他運動留 Intervals.icu 的。舊版不認得，不套用也不刪 |
+| `ma:sync_id` | 回報沒有紀錄的課時手動記的一筆活動（規格 12.48，schema 22）：整筆（運動、日期、時間、距離、體感、備註、那堂課的 `sync_id`、做到多少、修改時間）；跑步存在 `workouts`、其他運動存在 `other_activities`。其他運動的體感在這裡，不另外送 `af:`。這版看不懂的內容（例如新版才有的運動）先暫存、不當成刪除。舊版不認得，不套用也不刪 |
 | `af:活動 id` | 騎車等其他運動的體感與感受（schema 13；舊版不認得，不套用也不刪） |
 | `as:活動 id` | 騎車的分析（schema 16；舊版不認得，不套用也不刪） |
 | `ta:帳號` | 免費試用的帳號（規格 12.44 第 1 步，schema 20 的 `trial_accounts`）：代理的網址、帳號的復原密鑰（用同步金鑰 HKDF 分出的另一把再加密一次，AAD 綁網址與帳號，`device-sync/trial-account.ts`）、修改時間；舊版不認得，不套用也不刪 |
+| `sk:llm`、`sk:intervals`、`sk:share` | API key 與 Intervals.icu 的連線（規格 12.47，schema 21 的 `synced_secrets`）：`llm` 是自己的 API key（供應商、key、服務網址、模型），`intervals` 是 Intervals.icu 的 API key、Athlete ID 或登入的 token 與帳號；清掉時是「已清除」。內容用同步金鑰 HKDF 分出的另一把（info `synced-secret`）再加密一次，AAD 綁名稱（`device-sync/synced-secret.ts`）。`share` 是 on／off：沒有或 off 時不帶，off 時每台刪掉 `llm`、`intervals`。只認得這三個名稱。`updated_at` 是那台的時間，比較時最多算到這台的現在＋5 分鐘；誰為準、什麼時候問使用者、服務網址要 https、同意綁網址等規則在 `apps/web/src/secret-sync.ts`。免費試用的憑證不放進來。換金鑰（與用新的復原碼接手）時用新的金鑰重新加密；被移除的那台刪掉這些密文。舊版不認得，不套用也不刪 |
 
 每一筆用同步金鑰加密後才送出（AES-GCM）。伺服器的 D1：
-- `spaces`：同步空間與存取憑證的雜湊（換金鑰建立的新空間記下從哪個空間換來，`rekey_from`；建立者的網段的代碼，`network`，以秘密金鑰的 HMAC 計算、記下的時間 `network_at`，30 天後清掉；同一個網段建立的空間有總容量上限）。
+- `spaces`：同步空間與存取憑證的雜湊（換金鑰建立的新空間記下從哪個空間換來，`rekey_from`，換到一半時最後一次有進度的時間 `progress_at`、開始換金鑰的那台 `rekey_by`、以新的同步金鑰加密的接手資訊 `handoff`；建立者的網段的代碼，`network`，以秘密金鑰的 HMAC 計算、記下的時間 `network_at`，30 天後清掉；同一個網段建立的空間有總容量上限）。 每個空間另記最後一次有裝置連線的日期 `seen_on`（只到日，通過驗證的讀寫都算，一天最多寫一次；規格 12.10「不活躍的空間到期刪除」）。
 - `records`：加密後的每一筆與序號。
 - `pair_slots`：配對新裝置時的暫存，幾分鐘後過期。
 - 裝置（規格 12.27，功能開關 `devices`）：
   - `space_modes`：哪些空間是裝置模式、從什麼時候開始。
-  - `devices`：每台的公開金鑰、加密的名稱、加入與最後同步的時間、移除的時間與證明、換金鑰後給它的新金鑰。
+  - `devices`：每台的公開金鑰、加密的名稱、加入與最後同步的時間、移除的時間與證明、換金鑰完成前就先移除時移除的那台簽的聲明（`removed_by`、`removal_statement`、`removal_signature`）、換金鑰後給它的新金鑰。
   - `moves`：換過金鑰的空間搬到哪個新空間。
   - `sig_nonces`：簽章用過的一次性亂數，十分鐘後過期。
-- `rate_limits`：依來源的頻率限制的計數（來源的每一層——IPv6 的 /64、/56、/48，IPv4 的位址與 /24——的代碼（有 `RATE_LIMIT_HASH_KEY` 時是 HMAC）、時間窗、次數或位元組），以及整個服務每天估算的寫入列數（`sync:daily-writes`）、每個來源與每個空間每天的寫入與位元組（`sync:writes`、`sync:space-writes`、`sync:space-bytes`）、每台每天開換金鑰新空間的次數（`sync:rekey-create`），時間窗過了就刪（規格 12.10「頻率限制與容量」「多層計數、人機驗證與免費方案的容量」「每個來源與每個空間的份額」）。
+- `rate_limits`：依來源的頻率限制的計數（來源的每一層——IPv6 的 /64、/56、/48，IPv4 的位址與 /24——的代碼（有 `RATE_LIMIT_HASH_KEY` 時是 HMAC）、時間窗、次數或位元組），以及整個服務每天估算的寫入列數（`sync:daily-writes`）、每個來源與每個空間每天的寫入與位元組（`sync:writes`、`sync:space-writes`、`sync:space-bytes`）、每台每天開換金鑰新空間的次數（`sync:rekey-create`）、換金鑰的複製（整個服務的 `sync:rekey-writes`、每台裝置的 `sync:rekey-device`、每個來源的 `sync:rekey-source`、每個舊空間的 `sync:rekey-copy`），時間窗過了就刪（規格 12.10「頻率限制與容量」「多層計數、人機驗證與免費方案的容量」「每個來源與每個空間的份額」）。
 - 上限對齊 Cloudflare 免費方案：總共 300 MB、每個空間 25 MB（每筆的內容加上 200 bytes 的固定額外）；每天的寫入估算到一半時停止新的空間與配對碼，到上限時停止送出。
 - 人機驗證（Turnstile，有設定時）：建立同步空間與開配對碼的請求帶 `x-turnstile`，Worker 送到 Turnstile 的 siteverify 確認（`apps/sync/src/turnstile.ts`；網頁版的方塊在 `apps/web/src/human-check.tsx`）。
-- 每小時的排程（`wrangler.toml` 的 crons）：清掉建立超過 24 小時、沒有紀錄也沒有裝置的空空間，過期的配對碼、亂數與計數；用量到上限的 80% 時在 log 留警告。
+- 每小時的排程（`wrangler.toml` 的 crons）：刪掉所有裝置 12 個月都沒有連線的空間（連同紀錄、裝置、換金鑰之前的舊空間；有換到一半的新空間時兩邊都沒有連線才刪，`expireInactiveSpaces()`；每次最多 3 個、排在最後，每一項各自執行，一項失敗不影響其他項），清掉建立超過 24 小時、沒有紀錄也沒有裝置的空空間（換到一半的新空間不算），7 天沒有進度的換到一半的新空間，過期的配對碼、亂數與計數；用量到上限的 80% 時在 log 留警告。
 
 **裝置與換金鑰**（規格 12.27，`device-sync/device.ts`；網頁版在功能開關 `devices` 後面）
 
@@ -287,10 +296,11 @@ sequenceDiagram
     participant S as 同步服務
     participant B as 留下的裝置 B
     participant C as 被移除的 C
-    A->>S: 取回舊空間的全部紀錄（簽章）
-    A->>S: 建新空間、登記 A、用新金鑰重新加密送過去
-    A->>S: rekey：給 A／B 的加密新金鑰、C 的移除證明、A 簽的聲明
-    Note over S: 一個交易：搬 A／B、舊空間刪紀錄、記「搬到哪裡」與聲明
+    A->>S: 建新空間（換到一半）、登記 A
+    A->>S: remove：C 的移除證明、A 簽的聲明（馬上生效：之後拒絕 C）
+    A->>S: 取回舊空間的紀錄，用新金鑰重新加密送過去（每日額度用完時隔天接著送）
+    A->>S: rekey：給 A／B 的加密新金鑰、A 簽的聲明、已經複製到的序號
+    Note over S: 一個交易：舊空間在那個序號之後沒有新的寫入才換；搬 A／B、舊空間刪紀錄、記「搬到哪裡」與聲明
     B->>S: 同步（舊空間）
     S-->>B: 410 moved＋給 B 的加密新金鑰＋聲明
     Note over B: 聲明是記得的裝置（A）簽的才解開、改用新空間
@@ -303,7 +313,7 @@ sequenceDiagram
 - 登記：同步金鑰導出的舊憑證，加上這台的簽章。空間一旦有裝置登記（裝置模式），舊憑證只能用來登記，不能讀寫；沒有登記過的空間照舊（舊版的用戶端）。
 - 冷卻期由伺服器執行：加入未滿 24 小時的不能換金鑰、刪除雲端資料（升級時才登記的也一樣）。
 - 伺服器假造不出：裝置的名稱與公開金鑰（以同步金鑰加密並綁定）、給每台的新金鑰（混了舊同步金鑰導出的值）、移除的證明（舊同步金鑰的 HMAC）。換金鑰的聲明由換金鑰的那台簽章，每台只接受記得的裝置簽的（`sync_meta` 的 `known_devices`），只拿到復原碼的人也假造不出來。
-- 換金鑰先把資料複製到新空間，最後才一個交易切換：中途斷掉等於沒換。
+- 移除馬上生效（伺服器先拒絕那台、換好金鑰之前不能加入新的裝置）；換金鑰先把資料複製到新空間（可以跨好幾天，每天從斷掉的地方接著送），最後才一個交易切換：中途斷掉等於沒換，之後接著做（規格 12.10「移除馬上生效、換金鑰跨天完成」）。
 
 ## 部署與 CI
 

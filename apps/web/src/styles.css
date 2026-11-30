@@ -3339,6 +3339,24 @@ button.text.import-button {
   border-top: 1px solid var(--border);
 }
 
+/* 我的鑰匙與帳號（規格 12.47）：每一列下面是「換手機」「弄丟了」兩行，對齊標題 */
+.key-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--sp-1) var(--sp-2);
+  margin: 0;
+  padding: 0 0 var(--sp-3) calc(36px + var(--sp-3));
+  color: var(--muted);
+}
+
+.key-facts dt {
+  font-weight: 600;
+}
+
+.key-facts dd {
+  margin: 0;
+}
+
 /* 設定：第一層是清單，點進去是那一項的欄位 */
 .settings-list {
   padding: 0 var(--sp-4);
@@ -3782,13 +3800,24 @@ button.back-button {
   color: var(--done);
 }
 
-.past-week-row .chev {
+.past-week-row .chev,
+.past-report-row .chev {
   flex: none;
   transition: transform 0.15s;
 }
 
-.past-week-row[aria-expanded="true"] .chev {
+.past-week-row[aria-expanded="true"] .chev,
+.past-report-row[aria-expanded="true"] .chev {
   transform: rotate(90deg);
+}
+
+/* 之前的週的回報（規格 12.34、12.48）：表單在那一列下面 */
+.past-report-label {
+  white-space: nowrap;
+}
+
+.past-sessions .session-report {
+  margin: var(--sp-2) 0 var(--sp-3);
 }
 
 .past-sessions {
@@ -3798,7 +3827,8 @@ button.back-button {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .past-week-row .chev {
+  .past-week-row .chev,
+  .past-report-row .chev {
     transition: none;
   }
 }
@@ -4129,4 +4159,35 @@ a.button {
 
 .passkey-report {
   width: 100%;
+}
+
+/* 沒有紀錄的課的回報（規格 12.48）：課卡與「回報」分頁的表單 */
+.session-report {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  margin-top: var(--sp-3);
+}
+
+.session-report .section {
+  margin: 0;
+}
+
+.unreported {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.unreported > li + li {
+  border-top: 1px solid var(--border);
+}
+
+.unreported > li.open {
+  padding-bottom: var(--sp-3);
+}
+
+/* 紀錄頁的其他運動（肌力、游泳等）：點開的備註 */
+.other-detail {
+  padding: 0 0 var(--sp-3) calc(36px + var(--sp-3));
 }

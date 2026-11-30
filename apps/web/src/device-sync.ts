@@ -17,6 +17,7 @@ import {
   toBase64url,
   type Coach,
   type DeviceIdentity,
+  type RekeyKeyStore,
   type SyncDevice,
   type SyncDevices,
   type SyncResult,
@@ -24,12 +25,41 @@ import {
 
 import { defaultDeviceLabel, loadDeviceIdentity } from "./device-identity";
 import { featureEnabled } from "./environment";
-import type { AppSettings } from "./settings";
+import { loadRekeyKey, saveRekeyKey, type AppSettings } from "./settings";
+
+/**
+ * 換金鑰進行中的新同步金鑰（規格 12.10）：存在設定的 secrets（和同步金鑰同一個地方，密碼鎖開著時加密），不放在資料庫.
+ * 密碼鎖鎖著時引擎不會建立（同步金鑰也讀不到），解鎖後才接著換
+ */
+export const rekeyKeyStore: RekeyKeyStore = {
+  load: async () => {
+    const key = loadRekeyKey();
+    return key ? fromBase64url(key) : null;
+  },
+  save: (root) => saveRekeyKey(toBase64url(root)),
+  clear: async () => {
+    if (loadRekeyKey()) await saveRekeyKey("");
+  },
+};
 
 /** 資料變動後等多久才同步：連續操作時合併成一次 */
 const DEBOUNCE_MS = 4_000;
 /** 這台看過哪些裝置（提醒新裝置加入用）；只存裝置 id */
 export const SEEN_KEY = "zone2mate.sync.seen-devices";
+
+/** 雲端的備份存多久（規格 12.10「不活躍的空間到期刪除」）：開始同步、顯示復原碼、同步設定都寫 */
+export const EXPIRY_TEXT = "所有裝置 12 個月都沒有同步，雲端的備份會刪除；這台的資料不受影響。";
+const EXPIRY_MS = 365 * 24 * 3600_000;
+
+/**
+ * 雲端的備份不見了，是不是過期刪除的：這台最後一次同步成功超過 12 個月（或沒有紀錄）.
+ * 這台 12 個月內同步過的話，伺服器那時記下了連線，不會是過期，而是在另一台刪除的
+ */
+export function expiredSince(lastAt: string | null, now = Date.now()): boolean {
+  if (!lastAt) return true;
+  const at = Date.parse(lastAt);
+  return !Number.isFinite(at) || now - at >= EXPIRY_MS;
+}
 
 export interface DeviceSyncState {
   /** 有同步服務、而且不在測試模式 */
@@ -127,6 +157,7 @@ export function useDeviceSync(
           ? {
               identity,
               label: () => defaultDeviceLabel(),
+              rekeyKey: rekeyKeyStore,
               onRootChanged: async (root) => {
                 const next = toBase64url(root);
                 followed.current = { engine: created, key: next };
@@ -257,3 +288,14 @@ export function useDeviceSync(
     [available, engine, devicesMode, identity, api, busy, lastAt, last, error, identityError, key, gone, devices, newDevices, acknowledge, run],
   );
 }
+
+/**
+ * 換金鑰大約還要幾天：剩下的筆數除以今天搬的筆數，無條件進位、至少 1 天；今天沒有搬（估不出來）時 null
+ */
+export function rekeyDaysLeft({ done, total, today }: { done: number; total: number; today: number }): number | null {
+  if (!(today > 0)) return null;
+  return Math.max(1, Math.ceil(Math.max(0, total - done) / today));
+}
+
+/** 移除之前的確認：資料比這多時說明要好幾天才會在背景搬完 */
+export const MANY_RECORDS = 500;

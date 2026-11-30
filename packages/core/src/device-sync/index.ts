@@ -1,12 +1,16 @@
 export { deriveKeys, fromBase64url, newRootKey, parseRecoveryCode, recoveryCode, toBase64url, type SyncKeys } from "./crypto";
 export {
   lastSyncAt,
+  memoryRekeyKeyStore,
   SyncApi,
   SyncApiError,
   SyncCooldownError,
   SyncEngine,
+  SyncRekeyPausedError,
   SyncRekeyUnknownError,
   SyncRemovedError,
+  type PendingRekey,
+  type RekeyKeyStore,
   type RekeyProgress,
   type SyncAuth,
   type SyncDevice,
@@ -33,4 +37,5 @@ export {
   type DeviceLabel,
 } from "./device";
 export { normalizeProxyUrl, openTrialSecret, sealTrialSecret } from "./trial-account";
+export { openSyncedSecret, sealSyncedSecret } from "./synced-secret";
 export { isKnown as isKnownSyncName } from "./entities";

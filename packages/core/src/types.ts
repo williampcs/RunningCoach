@@ -47,9 +47,10 @@ export interface ActivitySource {
   fetchOtherActivityTypes?(days: number): Promise<string[]>;
   /**
    * 一段期間（含頭尾的日期）的跑步，匯入完整歷史用；unavailable 是來源列出、但不提供內容的活動數
-   * （Intervals.icu 不經 API 提供從 Strava 匯入的活動）。不支援的來源不實作
+   * （Intervals.icu 不經 API 提供從 Strava 匯入的活動）。others 是同一段期間跑步以外的運動（同一次請求；匯入完整歷史與「之前的週」的補抓用，
+   * 規格 12.34）；來源沒有其他運動時不帶。不支援的來源不實作
    */
-  fetchRunsBetween?(oldest: string, newest: string): Promise<{ runs: Activity[]; unavailable: number }>;
+  fetchRunsBetween?(oldest: string, newest: string): Promise<{ runs: Activity[]; unavailable: number; others?: OtherActivity[] }>;
   /**
    * 最近 N 天來源列出、但不提供內容的活動（「空殼」：Strava 的，之後可能還有 Garmin 的；KI-048）.
    * 不存成紀錄、不算負荷，只用來在看板說明；不支援的來源不實作
@@ -96,6 +97,9 @@ export interface OtherActivity {
   subjective_notes?: string | null;
   /** 教練的分析（騎後分析，activity_summaries，schema 16）；還沒分析時為 null */
   summary?: string | null;
+  /** 手動記的（id 是 manual:）才有：回報的是哪一堂課（planned_sessions.sync_id）與做到多少（schema 22，規格 12.48） */
+  session_id?: string | null;
+  completion?: string | null;
 }
 
 /** 跑步的運動設定，只留教練用得到的欄位；沒設定的是 null */
@@ -240,6 +244,9 @@ export interface Workout {
   /** 手動新增的（source 是 manual）才有：跨裝置不變的 id 與修改時間（schema 19） */
   sync_id?: string | null;
   updated_at?: string | null;
+  /** 回報沒有紀錄的課時記的才有：那堂課的 sync_id 與做到多少（schema 22，規格 12.48） */
+  session_id?: string | null;
+  completion?: string | null;
   /** getRecentWorkouts：併進這筆的重複紀錄數 */
   duplicate_count?: number;
   /** LEFT JOIN workout_summaries */

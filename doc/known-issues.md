@@ -1271,3 +1271,22 @@ v1 需要使用者自己架 VM、設定 Discord bot、申請 API key，只有會
 - 驗證：`apps/sync/test/capacity.test.ts`、`apps/proxy/test/limits.test.ts`、`packages/core/test/rate-limit.test.ts`；E2E 同步、換金鑰、試用；使用者在 staging 試過一般同步、配對、換金鑰、試用聊天。
 - 使用者要做的：無。
 
+## [KI-053] 同步服務的容量與每日寫入額度可以被少數來源用光；換金鑰的複製只算全域的額度
+
+- 發現：2026-11-18，本機的安全測試與發版前的獨立審查（12.45），安全 session 對照程式確認。
+- 狀態：已修，v0.9.2 部署（2026-11-20）。
+- 原因：v0.9.1 的頻率限制以單一位址或 /64 計數、每個來源每天能送的量接近整個服務的容量；每日寫入額度與換金鑰的複製沒有依來源分配；來源的代碼沒有加金鑰。
+- 修正（規格 12.10、12.20）：多層計數（IPv6 /64、/56、/48，IPv4 位址與 /24），寬的層在人機驗證之後才計數；建立同步空間與開配對碼前要通過 Cloudflare Turnstile（比對網址與步驟）；容量對齊 Cloudflare 免費方案（總量 300 MB、每個空間 25 MB）；每個來源、每個空間每天能送的量與寫入只佔額度的一小部分；同一個網段最近 30 天建立的空間有總容量上限；換金鑰的複製有自己的每日額度、同一個空間每天最多複製一次；來源與網段的代碼以 Worker secret 做 HMAC，網段代碼只保存 30 天；只接受 JSON 的請求。
+- 驗證：`apps/sync/test/protection.test.ts`、`source-share.test.ts`、`capacity.test.ts`；本機的安全測試重測；使用者在 staging 試過開始同步、配對、換金鑰、一般同步。
+- 已知限制：免費方案下資料很多（約 3,200 筆以上）的空間一天搬不完、暫時換不了金鑰（下一個改動「換金鑰可以跨天完成」會拿掉）；不用帳號的服務在多個網段的情況下仍有被塞滿的可能，之後以監控與升級方案處理。
+- 使用者要做的：無（`RATE_LIMIT_HASH_KEY`、Turnstile 的 site key 與 secret 已設定）。
+
+
+## [KI-054] Cloudflare 在網頁裡插入 Web Analytics 的 beacon（被 CSP 擋下）
+
+- 發現：2026-11-27 staging 部署後的自動實測（`tools/e2e/smoke-staging.cjs`，規格 12.50）第一次對線上跑，`demoNoRequests` 沒過：「先看看」的頁面有 `static.cloudflareinsights.com` 的請求。2026-11-30 使用者看網頁原始碼，頁面裡有 Cloudflare 插入的 `<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/…" data-cf-beacon=…>`。
+- 狀態：不用修（Cloudflare 那邊的問題）；實測改成只把真的送出去的外部請求算失敗。
+- 原因：Cloudflare 在送出網頁時自動插入 Web Analytics 的 beacon，不是我們的程式。使用者查過：Pages 專案的 Web Analytics、帳號的 Web Analytics（沒有任何網站）、網域的 RUM 都是關的。Cloudflare 社群有多篇同樣的回報（關掉 Web Analytics、RUM，甚至刪掉網站、重新部署之後還是插入），看起來是 Cloudflare 已知的問題。
+- 影響：沒有。網頁版的 CSP 是 `script-src 'self'`，瀏覽器不會載入這段程式（Playwright 看到 request 之後 requestfailed「csp」，程式沒有執行；本機用兩個來源、有沒有 CSP 對照過）。隱私說明寫的「其他網站的程式會被內容安全政策擋下」照樣成立。
+- 修正：`smoke-staging.cjs` 的外部請求改成拿到回應、或不是被 CSP 擋下而失敗的才算失敗；被 CSP 擋下的只在 log 寫一行 note。
+- 之後：CSP 要放寬 `script-src` 時，記得這段 beacon 會跟著被載入；要讓 Cloudflare 停止插入只能找 Cloudflare 的客服。
