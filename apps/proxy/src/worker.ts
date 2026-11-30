@@ -1,4 +1,5 @@
 /** Cloudflare Workers 進入點 — 用量存在 D1. */
+import { HUMAN_PASS_ENV, importHumanPassSigner, type HumanPassSigner } from "@running-coach/core/human-pass";
 import type { Row, SqlDriver, SqlValue } from "@running-coach/core";
 import { SqlRateLimiter } from "@running-coach/core/rate-limit";
 
@@ -16,6 +17,9 @@ interface Env {
   PROXY_POLICY?: string;
   /** 來源 IP 的代碼用的金鑰（Worker 的 secret，部署時寫入） */
   RATE_LIMIT_HASH_KEY?: string;
+  /** App 裡代替人機驗證的通行證（規格 12.49）：簽章的私鑰（Worker 的 secret）與這個環境的名稱（var） */
+  HUMAN_PASS_SIGNING_KEY?: string;
+  HUMAN_PASS_ENV?: string;
 }
 
 function d1Driver(db: D1Database): SqlDriver {
@@ -35,6 +39,25 @@ function d1Driver(db: D1Database): SqlDriver {
       return (await db.prepare(sql).bind(...params).all<Row>()).results;
     },
   };
+}
+
+/** 通行證的私鑰：同一組字串只讀一次；格式不對時不發（記一行警告） */
+let passSigner: { source: string; signer: Promise<HumanPassSigner | null> } | undefined;
+async function humanPassOf(env: Env): Promise<{ signer: HumanPassSigner; env: string } | undefined> {
+  const source = env.HUMAN_PASS_SIGNING_KEY?.trim() ?? "";
+  const name = env.HUMAN_PASS_ENV?.trim() ?? "";
+  if (!source || !HUMAN_PASS_ENV.test(name)) return undefined;
+  if (passSigner?.source !== source) {
+    passSigner = {
+      source,
+      signer: importHumanPassSigner(source).catch(() => {
+        console.warn("WARNING human pass signing key is malformed");
+        return null;
+      }),
+    };
+  }
+  const signer = await passSigner.signer;
+  return signer ? { signer, env: name } : undefined;
 }
 
 // 每個執行個體只建立一次資料表
@@ -81,6 +104,7 @@ export default {
       waitUntil: (promise) => ctx.waitUntil(promise),
       log: (line) => console.log(line),
       hashKey: env.RATE_LIMIT_HASH_KEY,
+      humanPass: await humanPassOf(env),
     });
     return handle(request);
   },

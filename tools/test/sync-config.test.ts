@@ -72,6 +72,12 @@ describe("fillWranglerToml", () => {
     expect(() => fillWranglerToml(TOML, { databaseId: ID, webUrls: "https://app.zone2mate.com", dailyWriteBudget: "lots" })).toThrow(/DAILY_WRITE_BUDGET/);
   });
 
+  it("fills in the human pass environment only when set (規格 12.49)", () => {
+    expect(fillWranglerToml(TOML, { databaseId: ID, webUrls: "https://app.zone2mate.com" })).toContain('HUMAN_PASS_ENV = ""');
+    expect(fillWranglerToml(TOML, { databaseId: ID, webUrls: "https://app.zone2mate.com", humanPassEnv: "staging" })).toContain('HUMAN_PASS_ENV = "staging"');
+    expect(() => fillWranglerToml(TOML, { databaseId: ID, webUrls: "https://app.zone2mate.com", humanPassEnv: 'x"; evil' })).toThrow(/HUMAN_PASS_ENV/);
+  });
+
   it("refuses a malformed database id or name", () => {
     expect(() => fillWranglerToml(TOML, { databaseId: "", webUrls: "https://app.zone2mate.com" })).toThrow(/id/);
     expect(() => fillWranglerToml(TOML, { databaseId: 'x"; evil', webUrls: "https://app.zone2mate.com" })).toThrow(/id/);

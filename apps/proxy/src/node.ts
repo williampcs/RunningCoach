@@ -2,6 +2,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
+import { HUMAN_PASS_ENV, importHumanPassSigner } from "@running-coach/core/human-pass";
 import { SqlRateLimiter } from "@running-coach/core/rate-limit";
 import { openNodeSqlite } from "@running-coach/sqlite-node";
 
@@ -30,6 +31,11 @@ const purge = () => void Promise.all([purgeOld(store, policy), limiter.purge()])
 purge();
 setInterval(purge, 86_400_000).unref();
 
+// App 裡代替人機驗證的通行證（規格 12.49）：HUMAN_PASS_SIGNING_KEY 與 HUMAN_PASS_ENV 都有時才發
+const passKey = process.env.HUMAN_PASS_SIGNING_KEY?.trim();
+const passEnv = process.env.HUMAN_PASS_ENV?.trim() ?? "";
+const humanPass = passKey && HUMAN_PASS_ENV.test(passEnv) ? { signer: await importHumanPassSigner(passKey), env: passEnv } : undefined;
+
 const port = Number(process.env.PORT ?? 8787);
 await serve(
   createProxy({
@@ -48,6 +54,7 @@ await serve(
     log: (line) => console.log(`${new Date().toISOString()} ${line}`),
     // 來源 IP 的代碼用的金鑰（選填）：沒有時用沒有金鑰的雜湊
     hashKey: process.env.RATE_LIMIT_HASH_KEY?.trim() || undefined,
+    humanPass,
   }),
   port,
 );

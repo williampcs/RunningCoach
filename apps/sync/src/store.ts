@@ -72,6 +72,9 @@ const SCHEMA = `
   );
 `;
 
+/** 每小時的整理每次最多刪幾筆過期的亂數（裝置簽章的與通行證的，規格 12.49） */
+export const NONCE_PURGE_PER_RUN = 10_000;
+
 /**
  * 每筆紀錄除了內容之外，在資料庫裡的固定額外（id、序號、兩個索引）：空間的大小把它算進去，
  * 很多筆很小的紀錄也不會超過資料庫的容量
@@ -533,7 +536,10 @@ export class SyncStore {
   async purgeExpired(): Promise<{ slots: number; nonces: number }> {
     const now = this.now().getTime();
     const slots = (await this.driver.run("DELETE FROM pair_slots WHERE expires_at<?", [now])).changes;
-    const nonces = (await this.driver.run("DELETE FROM sig_nonces WHERE expires_at<?", [now])).changes;
+    // 每次最多刪 NONCE_PURGE_PER_RUN 筆（剩下的下個小時再刪），一次的查詢不會太大
+    const nonces = (
+      await this.driver.run("DELETE FROM sig_nonces WHERE rowid IN (SELECT rowid FROM sig_nonces WHERE expires_at<? LIMIT ?)", [now, NONCE_PURGE_PER_RUN])
+    ).changes;
     return { slots, nonces };
   }
 
@@ -661,7 +667,7 @@ export class SyncStore {
   /** 簽章的一次性亂數：用過的回傳 false. 過期的偶爾清掉 */
   async useNonce(nonce: string, expiresAt: number): Promise<boolean> {
     const now = this.now().getTime();
-    if (Math.random() < 0.02) await this.driver.run("DELETE FROM sig_nonces WHERE expires_at<?", [now]);
+    if (Math.random() < 0.02) await this.driver.run("DELETE FROM sig_nonces WHERE rowid IN (SELECT rowid FROM sig_nonces WHERE expires_at<? LIMIT 500)", [now]);
     const result = await this.driver.run("INSERT INTO sig_nonces (nonce, expires_at) VALUES (?, ?) ON CONFLICT(nonce) DO NOTHING", [nonce, expiresAt]);
     return result.changes > 0;
   }

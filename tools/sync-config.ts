@@ -9,6 +9,7 @@
  *   INTERVALS_CLIENT_ID  用 Intervals.icu 登入的 client_id（選填，規格 12.37；client_secret 由 workflow 另外用 wrangler secret 寫入）
  *   DAILY_WRITE_BUDGET   整個服務每天估算最多寫入幾列（選填，規格 12.10；沒有時用程式裡的預設）
  *   TURNSTILE_SITE_KEY   網頁版的人機驗證 site key（選填，規格 12.10）：有的話 Worker 才驗證（secret key 由 workflow 另外用 wrangler secret 寫入）
+ *   HUMAN_PASS_ENV       App 裡的通行證用的環境名稱（選填，規格 12.49；staging）：公鑰由 workflow 另外用 wrangler secret 寫入
  *
  * 允許的來源設錯，那個網址的同步就會失敗：網址不是 https、沒有任何網址、wrangler.toml 的格式和預期不同時
  * 直接失敗、不部署，正式的同步服務維持上一次的設定.
@@ -25,6 +26,8 @@ export interface SyncDeployConfig {
   dailyWriteBudget?: string;
   /** 網頁版有 Turnstile 的 site key：Worker 驗證人機驗證的 token */
   turnstile?: boolean;
+  /** App 裡的通行證的環境名稱（規格 12.49；同步服務與代理共用這個欄位） */
+  humanPassEnv?: string;
 }
 
 /** 網址轉成去掉重複的來源（https://host）；有任何一個不是 https 的網址就失敗 */
@@ -55,6 +58,7 @@ export function fillWranglerToml(toml: string, config: SyncDeployConfig): string
   const origins = allowedOrigins(config.webUrls).join(",");
   if (config.intervalsClientId && !/^[A-Za-z0-9._-]{1,200}$/.test(config.intervalsClientId)) throw new Error("Intervals.icu 的 client_id 格式不對");
   if (config.dailyWriteBudget && !/^[1-9][0-9]{2,6}$/.test(config.dailyWriteBudget)) throw new Error("DAILY_WRITE_BUDGET 要是 100 到 9999999 的整數");
+  if (config.humanPassEnv && !/^[a-z]{1,20}$/.test(config.humanPassEnv)) throw new Error("HUMAN_PASS_ENV 只能是小寫英文字母（例：staging）");
   const replace = (text: string, pattern: RegExp, line: string | undefined): string => {
     if (line === undefined) return text;
     const matches = text.match(new RegExp(pattern.source, "gm"));
@@ -69,6 +73,7 @@ export function fillWranglerToml(toml: string, config: SyncDeployConfig): string
   out = replace(out, /^INTERVALS_CLIENT_ID = ""$/, config.intervalsClientId && `INTERVALS_CLIENT_ID = "${config.intervalsClientId}"`);
   out = replace(out, /^DAILY_WRITE_BUDGET = ""$/, config.dailyWriteBudget && `DAILY_WRITE_BUDGET = "${config.dailyWriteBudget}"`);
   out = replace(out, /^TURNSTILE = ""$/, config.turnstile ? `TURNSTILE = "on"` : undefined);
+  out = replace(out, /^HUMAN_PASS_ENV = ""$/, config.humanPassEnv && `HUMAN_PASS_ENV = "${config.humanPassEnv}"`);
   return out;
 }
 
@@ -84,6 +89,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       intervalsClientId: env.INTERVALS_CLIENT_ID?.trim() || undefined,
       dailyWriteBudget: env.DAILY_WRITE_BUDGET?.trim() || undefined,
       turnstile: Boolean(env.TURNSTILE_SITE_KEY?.trim()),
+      humanPassEnv: env.HUMAN_PASS_ENV?.trim() || undefined,
     };
     writeFileSync(path, fillWranglerToml(readFileSync(path, "utf8"), config));
     // 只印公開的網址；D1 的 id 不印（Actions 的紀錄在公開的 repo 看得到）

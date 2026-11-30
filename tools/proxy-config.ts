@@ -7,6 +7,7 @@
  *   DATABASE_ID     D1 資料庫的 id（必填）
  *   WEB_URLS        允許連線的網頁網址，以空白或逗號分隔（必填，至少一個；只取來源）
  *   PROXY_POLICY    覆寫預設政策的 JSON（選填；例：{"dailyMessages":20,"totalMonthlyBudgetUsd":80}）
+ *   HUMAN_PASS_ENV  App 裡的通行證用的環境名稱（選填，規格 12.49；staging）：私鑰由 workflow 另外用 wrangler secret 寫入
  *
  * 設錯時直接失敗、不部署，代理維持上一次的設定.
  */
@@ -22,6 +23,7 @@ export interface ProxyDeployConfig {
   databaseId: string;
   webUrls: string;
   policy?: string;
+  humanPassEnv?: string;
 }
 
 export function fillProxyWranglerToml(toml: string, config: ProxyDeployConfig): string {
@@ -52,6 +54,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       databaseId: env.DATABASE_ID ?? "",
       webUrls: env.WEB_URLS ?? "",
       policy: env.PROXY_POLICY || undefined,
+      humanPassEnv: env.HUMAN_PASS_ENV?.trim() || undefined,
     };
     writeFileSync(path, fillProxyWranglerToml(readFileSync(path, "utf8"), config));
     // 只印公開的網址；D1 的 id 不印（Actions 的紀錄在公開的 repo 看得到）

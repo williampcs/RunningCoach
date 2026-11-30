@@ -57,6 +57,12 @@ export interface Policy {
   requestsPerMinute: number;
   /** 請求內容的大小上限（bytes） */
   maxBodyBytes: number;
+  /** App 裡代替人機驗證的通行證（規格 12.49）：每個帳號每月（和預算同一個週期）建立同步空間與開配對碼各幾張 */
+  humanPassesPerMonth: { createSpace: number; pair: number };
+  /** 整個代理每月最多發幾張通行證 */
+  humanPassesTotalMonthly: number;
+  /** 每個帳號每分鐘最多要幾次通行證 */
+  humanPassesPerMinute: number;
 }
 
 /**
@@ -88,6 +94,10 @@ export const DEFAULT_POLICY: Policy = {
   linkCodeMinutes: 10,
   requestsPerMinute: 20,
   maxBodyBytes: 512 * 1024,
+  // 通行證（規格 12.49，2026-11-30 安全 session 定的）：一般人開始同步一次、加一兩台裝置
+  humanPassesPerMonth: { createSpace: 3, pair: 10 },
+  humanPassesTotalMonthly: 100,
+  humanPassesPerMinute: 3,
 };
 
 export interface TokenUsage {
@@ -130,6 +140,13 @@ export function loadPolicy(json: string | undefined): Policy {
   }
   for (const key of ["dailyMessages", "dailyAuto", "dailyCompress", "defaultMonthlyBudgetUsd", "maxOutputTokens"] as const) {
     if (typeof policy[key] !== "number" || !(policy[key] >= 0)) throw new Error(`PROXY_POLICY：${key} 要是不小於 0 的數字`);
+  }
+  for (const key of ["humanPassesTotalMonthly", "humanPassesPerMinute"] as const) {
+    if (!Number.isSafeInteger(policy[key]) || policy[key] < 0) throw new Error(`PROXY_POLICY：${key} 要是不小於 0 的整數`);
+  }
+  const perMonth = policy.humanPassesPerMonth as Partial<Policy["humanPassesPerMonth"]> | null;
+  if (!perMonth || ![perMonth.createSpace, perMonth.pair].every((n) => Number.isSafeInteger(n) && n! >= 0)) {
+    throw new Error("PROXY_POLICY：humanPassesPerMonth 要是 { createSpace, pair }（不小於 0 的整數）");
   }
   if (policy.dailyToolTurns !== null && (typeof policy.dailyToolTurns !== "number" || !(policy.dailyToolTurns >= 0))) {
     throw new Error("PROXY_POLICY：dailyToolTurns 要是不小於 0 的數字或 null");

@@ -28,7 +28,7 @@ import {
 
 import { errorText, useApp } from "../app-context";
 import { InfoTip } from "../ui";
-import { HUMAN_CHECK_ON, HumanCheck } from "../human-check";
+import { HUMAN_CHECK_ON, HumanCheck, type HumanProof } from "../human-check";
 import { defaultDeviceLabel, deleteDeviceIdentity, loadDeviceIdentity } from "../device-identity";
 import { checkPassword, lockEnabled } from "../settings";
 import { clearRemoved, deviceName, deviceTime, removedHere } from "./DeviceAlerts";
@@ -68,8 +68,8 @@ function JoinFlow({ onDone, onCancel }: { onDone: (root: Uint8Array) => Promise<
   const [confirm, setConfirm] = useState<string | null>(null);
   const [box, setBox] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  /** 人機驗證（有設定時）通過後的 token：拿到才建立配對碼 */
-  const [human, setHuman] = useState<string | null>(null);
+  /** 人機驗證（有設定時）通過後的證明（Turnstile 的 token 或 App 的通行證）：拿到才建立配對碼 */
+  const [human, setHuman] = useState<HumanProof | null>(null);
   const secrets = useRef<PairSecrets | null>(null);
   const waitingHuman = HUMAN_CHECK_ON && !human;
 
@@ -87,7 +87,7 @@ function JoinFlow({ onDone, onCancel }: { onDone: (root: Uint8Array) => Promise<
         "/v1/pair",
         { pub: key.pub, commitment },
         undefined,
-        human ? { "x-turnstile": human } : undefined,
+        human ?? undefined,
       );
       if (!alive) return;
       setSlot(code);
@@ -147,7 +147,7 @@ function JoinFlow({ onDone, onCancel }: { onDone: (root: Uint8Array) => Promise<
   if (waitingHuman) {
     return (
       <div className="pairing">
-        <HumanCheck action="pair" onToken={setHuman} />
+        <HumanCheck action="pair" onProof={setHuman} />
         <div className="row">
           <button className="text" onClick={onCancel}>
             取消
@@ -825,7 +825,7 @@ export function DeviceSyncCard({ onLock }: { onLock: () => void }) {
   const saveKey = (root: Uint8Array | null) => updateSettings({ ...settings, sync: { ...settings.sync, key: root ? toBase64url(root) : "" } });
 
   /** 開始同步（建立新的同步空間）. 有人機驗證時先顯示，通過後帶著 token 再進來 */
-  async function begin(humanToken?: string) {
+  async function begin(humanToken?: HumanProof) {
     setMessage(null);
     if (HUMAN_CHECK_ON && !humanToken) {
       setMode("verify");
@@ -1080,7 +1080,7 @@ export function DeviceSyncCard({ onLock }: { onLock: () => void }) {
   } else if (mode === "verify") {
     body = (
       <div className="pairing">
-        {busy ? <p className="muted small">開始同步中…</p> : <HumanCheck action="create-space" onToken={(token) => void begin(token)} />}
+        {busy ? <p className="muted small">開始同步中…</p> : <HumanCheck action="create-space" onProof={(proof) => void begin(proof)} />}
         <div className="row">
           <button className="text" disabled={busy} onClick={() => setMode("idle")}>
             取消

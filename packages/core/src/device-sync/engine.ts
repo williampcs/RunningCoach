@@ -360,16 +360,17 @@ export class SyncEngine {
    * 「開始同步」的第一台：建立同步空間；已存在時回傳 false.
    * 之後的同步只確認憑證，空間不存在（在別台刪除了）時不會再建立.
    * 裝置模式時新的空間一開始就只接受登記過的裝置，並登記這台.
-   * humanToken：人機驗證（Turnstile）拿到的 token；同步服務有開人機驗證時，建立新的空間要有它
+   * human：人機驗證的證明；同步服務有開人機驗證時，建立新的空間要有它. 字串是 Turnstile 的 token（x-turnstile），
+   * 物件是原樣送出的標頭（例：App 裡的通行證 x-human-pass，規格 12.49）
    */
-  async ensureSpace(humanToken?: string): Promise<boolean> {
+  async ensureSpace(human?: string | Record<string, string>): Promise<boolean> {
     const keys = await this.keys;
     const { created } = await this.api.request<{ created: boolean }>(
       "PUT",
       `/v1/spaces/${keys.space}?create=1${this.device ? "&devices=1" : ""}`,
       undefined,
       keys.token,
-      humanToken ? { "x-turnstile": humanToken } : undefined,
+      typeof human === "string" ? { "x-turnstile": human } : human,
     );
     if (this.device) await this.register(keys);
     this.spaceReady = true;

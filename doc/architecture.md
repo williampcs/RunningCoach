@@ -174,7 +174,7 @@ sequenceDiagram
 | 多裝置同步的雲端副本 | Cloudflare D1，加密後的內容 | 這就是同步本身 |
 | 免費試用的憑證（規格 12.39） | localStorage 的設定（`proxy.token`，密碼鎖開著時加密；`proxy.account` 是帳號代號） | 不會：每台一個自己的憑證 |
 | 免費試用帳號的復原密鑰（規格 12.44 第 1 步） | 資料庫的 `trial_accounts`（代理的網址、帳號、用同步金鑰再加密一次的密鑰） | 會（`ta:帳號`）；新的裝置用它向代理換自己的憑證 |
-| 免費試用的帳號與用量 | 代理的 D1，以帳號為中心：`accounts`（代號、狀態、預算）、`account_tokens`（每台裝置一個憑證：雜湊、粗略的裝置名稱、加入與最後使用的時間、可以單獨撤銷）、`identities`（怎麼建立或登入：這次只有 invite，subject 存雜湊；之後的 Google／Apple 登入加在同一個帳號上）、`link_codes`（在另一台使用的連結碼的雜湊，10 分鐘、用一次）、`accounts.recovery_hash`（帳號的復原密鑰的雜湊，規格 12.44）、`invites`（邀請碼的雜湊、批次名稱、到期日、用過沒）、`daily_usage`（每天的對話／自動分析／壓縮／工具迴圈接續的次數，留 90 天）、`rate_limits`（每個帳號、每個來源 IP 的雜湊每分鐘的次數，時間窗過了就刪，規格 12.39）、`usage`（每月的 token 與金額，留 13 個月）、`totals`（所有帳號每月合計，用來擋總預算）；沒有對話的內容、email、名字或 IP | — |
+| 免費試用的帳號與用量 | 代理的 D1，以帳號為中心：`accounts`（代號、狀態、預算）、`account_tokens`（每台裝置一個憑證：雜湊、粗略的裝置名稱、加入與最後使用的時間、可以單獨撤銷）、`identities`（怎麼建立或登入：這次只有 invite，subject 存雜湊；之後的 Google／Apple 登入加在同一個帳號上）、`link_codes`（在另一台使用的連結碼的雜湊，10 分鐘、用一次）、`accounts.recovery_hash`（帳號的復原密鑰的雜湊，規格 12.44）、`invites`（邀請碼的雜湊、批次名稱、到期日、用過沒）、`daily_usage`（每天的對話／自動分析／壓縮／工具迴圈接續的次數，留 90 天）、`rate_limits`（每個帳號、每個來源 IP 的雜湊每分鐘的次數，時間窗過了就刪，規格 12.39）、`usage`（每月的 token 與金額，留 13 個月）、`totals`（所有帳號每月合計，用來擋總預算）、`human_pass_counts`（每個帳號每月要了幾張通行證：建立空間、配對各一欄，沒有時間或內容，刪帳號時一起刪，規格 12.49）、`human_pass_totals`（整個代理每月的張數）；沒有對話的內容、email、名字或 IP | — |
 | 設定精靈走到哪一步（規格 12.35 的 A，功能開關 `onboarding`） | localStorage（`running-coach.wizard.v1`） | 不會 |
 | 測試模式（規格 6.1、9.4） | 另一個資料庫檔（OPFS 的 `/coach-test.db`）；設定與上面那些小狀態也是自己一份（localStorage 的 `running-coach.test.` 開頭，`apps/web/src/storage-scope.ts`），第一次進測試模式時從正常模式複製（密碼鎖的密文照原樣），之後各改各的 | 不會：測試模式不同步 |
 | 「先看看」的範例（規格 12.35 的 B） | 記憶體裡的另一個資料庫（worker 的 `:memory:`），範例的狀態在 sessionStorage | 不會；不碰真的資料庫，離開就清掉 |
@@ -282,10 +282,11 @@ erDiagram
   - `space_modes`：哪些空間是裝置模式、從什麼時候開始。
   - `devices`：每台的公開金鑰、加密的名稱、加入與最後同步的時間、移除的時間與證明、換金鑰完成前就先移除時移除的那台簽的聲明（`removed_by`、`removal_statement`、`removal_signature`）、換金鑰後給它的新金鑰。
   - `moves`：換過金鑰的空間搬到哪個新空間。
-  - `sig_nonces`：簽章用過的一次性亂數，十分鐘後過期。
+  - `sig_nonces`：簽章用過的一次性亂數，十分鐘後過期。App 裡代替人機驗證的通行證用過的 id 也記在這裡（`hp:` 加亂數，到期後 60 秒過期，規格 12.49）；每小時的整理每次最多刪 10000 筆。
 - `rate_limits`：依來源的頻率限制的計數（來源的每一層——IPv6 的 /64、/56、/48，IPv4 的位址與 /24——的代碼（有 `RATE_LIMIT_HASH_KEY` 時是 HMAC）、時間窗、次數或位元組），以及整個服務每天估算的寫入列數（`sync:daily-writes`）、每個來源與每個空間每天的寫入與位元組（`sync:writes`、`sync:space-writes`、`sync:space-bytes`）、每台每天開換金鑰新空間的次數（`sync:rekey-create`）、換金鑰的複製（整個服務的 `sync:rekey-writes`、每台裝置的 `sync:rekey-device`、每個來源的 `sync:rekey-source`、每個舊空間的 `sync:rekey-copy`），時間窗過了就刪（規格 12.10「頻率限制與容量」「多層計數、人機驗證與免費方案的容量」「每個來源與每個空間的份額」）。
 - 上限對齊 Cloudflare 免費方案：總共 300 MB、每個空間 25 MB（每筆的內容加上 200 bytes 的固定額外）；每天的寫入估算到一半時停止新的空間與配對碼，到上限時停止送出。
-- 人機驗證（Turnstile，有設定時）：建立同步空間與開配對碼的請求帶 `x-turnstile`，Worker 送到 Turnstile 的 siteverify 確認（`apps/sync/src/turnstile.ts`；網頁版的方塊在 `apps/web/src/human-check.tsx`）。
+- 人機驗證（Turnstile，有設定時）：建立同步空間與開配對碼的請求帶 `x-turnstile`，Worker 送到 Turnstile 的 siteverify 確認（`apps/sync/src/turnstile.ts`；網頁版的方塊在 `apps/web/src/human-check.tsx`）。token 的主機名稱只接受允許的來源裡 https 的（本機的 http://localhost 例外）。
+- App 裡代替 Turnstile 的通行證（規格 12.49，`packages/core/src/human-pass.ts`）：App 裡（`apps/web/src/platform.ts` 判斷）有試用帳號時，向代理 `POST /v1/human-pass` 要一張這一步的通行證，放在 `x-human-pass`。代理用私鑰（ECDSA P-256）簽 `hp1.<內容>.<簽章>`，內容只有 aud、env、act、iat、exp（5 分鐘）、jti、kid，沒有帳號；同步服務只拿公鑰驗，全部通過才記 jti（用一次）與整個服務每天的張數（30）。帶了通行證就只看通行證；來源與網段的份額和 Turnstile 一樣算。
 - 每小時的排程（`wrangler.toml` 的 crons）：刪掉所有裝置 12 個月都沒有連線的空間（連同紀錄、裝置、換金鑰之前的舊空間；有換到一半的新空間時兩邊都沒有連線才刪，`expireInactiveSpaces()`；每次最多 3 個、排在最後，每一項各自執行，一項失敗不影響其他項），清掉建立超過 24 小時、沒有紀錄也沒有裝置的空空間（換到一半的新空間不算），7 天沒有進度的換到一半的新空間，過期的配對碼、亂數與計數；用量到上限的 80% 時在 log 留警告。
 
 **裝置與換金鑰**（規格 12.27，`device-sync/device.ts`；網頁版在功能開關 `devices` 後面）
@@ -350,6 +351,8 @@ Secrets：
 | `STAGING_PROXY_ANTHROPIC_API_KEY` | staging 的代理 | 同上，分開計用量 | 否 |
 | `PROXY_ADMIN_TOKEN` | 正式的代理 | 管理端點（`tools/proxy-admin.ts`） | 部署代理時 |
 | `STAGING_PROXY_ADMIN_TOKEN` | staging 的代理 | 同上 | 部署 staging 的代理時 |
+| `STAGING_HUMAN_PASS_SIGNING_KEY` | staging 的代理 | App 裡代替人機驗證的通行證的簽章私鑰（PKCS#8 的 base64url），部署時寫成 Worker 的 secret `HUMAN_PASS_SIGNING_KEY`（規格 12.49）；**不退回用正式的** | 否（沒有時不發通行證） |
+| `STAGING_HUMAN_PASS_PUBLIC_KEY` | staging 的同步服務 | 上面那把的公鑰（可以逗號分隔好幾把，換金鑰用），部署時寫成 Worker 的 secret `HUMAN_PASS_PUBLIC_KEYS`；**不退回用正式的** | 否（沒有時不接受通行證） |
 
 `GITHUB_TOKEN` 是 GitHub 自動給的，不用設。
 
