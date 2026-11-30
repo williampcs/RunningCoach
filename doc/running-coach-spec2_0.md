@@ -357,6 +357,7 @@
 | 2.0-draft | 2026-11-24 | 之前的週的修正（工作單「staging 試用回報的兩個錯」，分支 `dev/past-weeks-fixes`）：沒有手錶紀錄的課在之前的週直接回報、修改回報（不繞到紀錄頁）；紀錄頁從之前的週打開肌力、游泳等時捲到那一列；兩台不一致的原因是網頁版只有按「同步」時才抓 Intervals.icu 的紀錄（每台各自抓）：記下這台抓過的日期，打開之前的週時補抓這台沒有的週（一次請求、不產生分析），抓不到時寫「這台沒有這段時間的紀錄」，不寫沒做；匯入完整歷史也帶進騎車等其他運動；打開 App 時這台超過 1 小時沒抓就自動抓最近 14 天（只存紀錄、不產生分析，按「同步」時補最近 2 天的分析），設定的訓練紀錄顯示上次抓紀錄的時間與錯誤；教練的最近 4 週摘要不把這台沒抓過的週算成沒做（12.34、12.48） |
 | 2.0-draft | 2026-11-26 | 換金鑰進行中的新同步金鑰和同步金鑰存在同一個受保護的地方（網頁版的設定 secrets，密碼鎖開著時加密），`sync_meta` 的 `rekey_pending` 只留進度；舊格式讀到時先搬過去再改寫；換好、放棄、取代時刪掉；密碼鎖鎖著時不接著換，解鎖後接著做。匯出的資料庫不含同步的金鑰（匯出前複製一份，`sync_meta` 只留不含金鑰的鍵）。換金鑰完成時新空間只留確認過的裝置（留下的清單，加上用新的復原碼接手完成的那台）（12.10） |
 | 2.0-draft | 2026-11-27 | staging 部署後的實測（12.50，分支 `dev/staging-smoke`）：`Deploy staging` 多一個 job「Smoke test staging」，網頁版部署完用 Playwright 對線上的 staging 跑 `tools/e2e/smoke-staging.cjs`（網頁版、版號、Staging 標示、功能開關、使用須知與隱私說明、先看看；同步服務與代理的 CORS、沒有憑證被拒、沒有人機驗證建立空間是 403），失敗時 workflow 是紅的；不拿 secrets，網址只讀 Variables（9.4） |
+| 2.0-draft | 2026-11-30 | iOS App 的試做（12.49，分支 `dev/ios-spike`）：`apps/ios/`（Capacitor 的專案、試做用的 Apple 健康外掛、App 內的測試頁、建置與重裝的說明）；五項結果：資料庫可行、Apple 健康免費帳號可讀但 Garmin 的資料很粗、passkey 要付費帳號、App 的來源被 CORS 擋（兩個解法）、健康資料不能放 iCloud（9.4） |
 
 ---
 
@@ -911,7 +912,7 @@ Discord 沒有表單，所有讀寫都得經過工具呼叫。網頁版有介面
     - repo 是公開的：Apple ID、Team ID、裝置名稱、使用者家目錄的路徑、簽章設定都不進版控（Xcode 的簽章設定留在本機，或用不進版控的設定檔）。
     - 在使用者的 Mac 上只動那個資料夾；要裝東西（CocoaPods、Node 的版本等）先說明再裝。
     - 使用者要做的：Xcode 登入 Apple ID（設定 → Accounts）、iPhone 接線並開「開發者模式」、第一次裝時在 iPhone 信任開發者；session 要接上 Mac 時會跳出確認，使用者在 App 裡同意。
-  - 狀態：開發中（開發 session「iOS App 的試做：先驗證再開工」，2026-11-26）
+  - 狀態：已開 PR（開發 session「iOS App 的試做：先驗證再開工」，分支 `dev/ios-spike`，2026-11-30）；五項結果在 12.49。待協調 session 決定：App 的來源（12.49 第 4 點的 A 或 B，A 要改 Variables）、Garmin 的資料太粗對「三步開始用」的影響（第 2 點）
 
 - **換金鑰（移除裝置）搬得比較快，進行中的畫面說清楚**（2026-11-24 使用者在 staging 試移除裝置：444 筆一天搬 200 筆「感覺不太好，可能要想辦法」；安全 session 派單）
   - 對應章節：12.10「換金鑰的每日額度再依裝置與來源分」。
@@ -6136,17 +6137,51 @@ Intervals.icu 登入（第二次推；設計先給協調 session 看過，2026-1
 - 計畫頁「之前的週」裡沒跳過、沒有手錶紀錄的課可以回報與修改回報（在那一列下面打開同一張表單）；回報不再限目前啟用的課表（`reportSession`，教練的 `report_session` 也一樣）。
 - 紀錄頁手動那筆的說明改成「要修改到課表的那堂課（過去的週在計畫頁的「之前的週」）」。
 
-### 12.49 iOS App 的試做（2026-11-26，開始）
+### 12.49 iOS App 的試做（2026-11-26 開始，2026-11-30 驗證完、已開 PR）
 
 `strategy-map.md` 的「iOS App：自己和朋友用」簡報要求先驗證再開工；工作單見 9.4「iOS App 的試做：先驗證再開工」。2026-11-26 使用者的 Mac 裝好 Xcode、開好 Remote Control 的資料夾，協調 session 開開發 session 做。Apple 開發者計畫的年費等要用 TestFlight 時再付（2026-11-20 使用者：「想等要用再開」），試做用免費的 Apple ID。
 
 結果（開發 session 填）：
 
-1. 資料庫（OPFS 的 SQLite 在 WebView）：
-2. Apple 健康（免費的 Apple ID、欄位與密度）：
-3. passkey 與 PRF（WebView）：
-4. 同步服務與試用的代理（App 的來源）：
-5. App Store 對健康資料存到雲端的規定：
+怎麼做的（開發 session「iOS App 的試做：先驗證再開工」，分支 `dev/ios-spike`）：
+- `apps/ios/`：Capacitor 8.6（套件用 Swift Package Manager，不用 CocoaPods）把 `apps/web` 的建置包成 App；預設是 staging 的建置（`VITE_STAGING=1`）。建置與 7 天重裝的步驟在 `apps/ios/README.md`。網頁版的程式沒有改。
+- 試做用的原生程式：`HealthProbePlugin.swift`（讀 Apple 健康，只回傳統計：有沒有、筆數、每分鐘幾筆、欄位名稱、來源的種類），`AppViewController.swift`（註冊外掛；**搖一搖**打開 App 內的測試頁 `ios-probe.html`，模擬器用啟動參數 `-probe`）。測試頁在 `apps/ios/probe/`，不在網頁版裡。
+- 簽章：Team 與 bundle id 只放在不進版控的 `ios/signing.local.xcconfig`（`npm run setup-signing -w @running-coach/ios` 把 Xcode 寫進 `project.pbxproj` 的 Team 搬過去）。
+- 驗證：先在 Mac 的模擬器跑（自動），再用免費的 Apple ID（個人團隊）裝到使用者的 iPhone，使用者照測試頁操作、貼回「複製結果」（只有統計）。使用者的健康資料沒有進 session。
+
+結果：
+
+1. **資料庫（OPFS 的 SQLite 在 WebView）：可行。**
+   - App 的來源是 `capacitor://localhost`，WebView 當它是安全的來源（`isSecureContext` true），`crypto.subtle`、Web Locks、BroadcastChannel 都有；Worker 裡的 OPFS 同步存取（App 的資料庫用的 `opfs-sahpool`）可以用。
+   - 實機（2026-11-27～30，使用者）：App 的資料庫建在 OPFS（`.running-coach/`）；設定頁沒有「未持久化」；用測試模式產生資料後，從多工畫面滑掉再開、放到背景幾分鐘再回來，資料都在。測試頁的計數在關掉重開、重裝 App（覆蓋安裝）後都接著算。模擬器同樣。
+   - 要留意：`navigator.storage.persist()` 回 false（系統沒有答應不清）。Safari 對網站的「7 天沒用就清掉」在 App 的 WebView 裡會不會發生，官方沒有寫清楚；App 天天用時應該碰不到，作者自己用的兩週裡觀察。真的被清時再換原生的 SQLite 外掛（核心的資料層可以換：把 `apps/web/src/db/driver.ts` 的 worker 換成外掛的呼叫；這次只評估，沒有做）。
+   - 刪掉 App 會清掉資料（和瀏覽器清掉網站資料一樣），App 裡也要提醒開同步或匯出。
+2. **Apple 健康：免費的 Apple ID 可以開 HealthKit；讀得到，但使用者的 Garmin 寫進去的很粗，不夠做跑後的細部分析。**
+   - 免費帳號：簽好的 App 帶著 `com.apple.developer.healthkit`，iPhone 上跳出健康的權限畫面、讀得到。Apple 的能力表上 HealthKit 免費帳號也打勾（[Supported capabilities (iOS)](https://developer.apple.com/help/account/reference/supported-capabilities-ios)）。
+   - 使用者的資料（只記統計）：180 天 36 筆運動（跑步 30、騎車 6），來源全部是 Garmin Connect（經 iPhone 寫入）。最近 20 趟跑步：
+     - 每趟都有：總距離、熱量、時間；metadata 有平均速度、最快速度、爬升、下降、室內與否。
+     - 心率每分鐘約 0.5 筆（約 2 分鐘一筆）；距離、步數、熱量每分鐘約 0.2 筆（約 5 分鐘一筆）。
+     - 沒有：分圈（lap／segment 事件 0）、路線（0）、暫停事件、跑步的速度／功率／步幅／垂直振幅／觸地時間。
+     - 30 天內：靜止心率 26 筆、睡眠 665 筆；HRV、最大攝氧量 0 筆（Garmin 沒寫）。
+   - 結論：Garmin 的使用者只靠 Apple 健康，夠做「跑了多遠、多久、平均心率、爬升」的摘要與每週的量；**不夠**做分圈、間歇、心率曲線、配速的分段（現在網頁版從 Intervals.icu 拿得到的那些）。Apple Watch 自己記的跑步一般會密很多（心率約幾秒一筆、有路線與跑步動態），但使用者沒有 Apple Watch，**沒驗證到**；要給用 Apple Watch 的朋友時再用同一個測試頁看。
+   - 影響（交給協調 session 和使用者談）：「跑完紀錄自己進來」對 Garmin 使用者只做得到摘要；要細部分析仍要 Intervals.icu（或之後另外接 Garmin），三步開始用的流程裡 Intervals.icu 可能不只是「進階選項」。
+3. **passkey 與 PRF（WebView）：免費帳號不行。**
+   - 實機：App 裡打開 passkey 測試頁（`capacitor://localhost/#passkey-test`）建立 passkey → `NotAllowedError`（The request is not allowed by the user agent or the platform in the current context）。WebView 回報的能力裡 `extension:prf` 是 true，但用不了。「在 App 裡打開 staging 的 passkey 測試頁」沒有測（結論相同，理由如下）。
+   - 原因（Apple 的文件）：WKWebView 裡的 passkey 要把 RP 的網域設成 App 的 Associated Domains（`webcredentials:`），否則請求會失敗（[Supporting passkeys](https://developer.apple.com/documentation/authenticationservices/supporting-passkeys)；[Apple 論壇的回答](https://developer.apple.com/forums/thread/726943)）。`capacitor://localhost` 也不是可以當 RP 的網域。Associated Domains 只有付費的開發者帳號能用（同一張能力表）。
+   - 做法（第二段要用時）：付費帳號＋Associated Domains（`webcredentials:zone2mate.com` 與網站上的 `apple-app-site-association`），用原生的 passkey API（iOS 18 起有 PRF：`ASAuthorizationPublicKeyCredentialPRFAssertionInput`）透過外掛，或讓 WebView 載入我們的 https 網域。不想綁網域時，SFSafariViewController／ASWebAuthenticationSession 裡可以用 passkey（[Apple 論壇](https://developer.apple.com/forums/thread/723273)），但 PRF 的結果怎麼交回 App 要另外設計。
+4. **同步服務與試用的代理（App 的來源）：會被擋，有兩個解法。**
+   - 實機與模擬器：從 App 用 `fetch` 打 staging 的同步服務與試用的代理都失敗（`TypeError: Load failed`，CORS）；用 Capacitor 內建的原生 HTTP（`CapacitorHttp`）打同樣的網址拿得到回應（400、401，正常的「沒帶參數／憑證」）。在 Mac 上用 curl 確認：帶 `Origin: capacitor://localhost` 時回應沒有 `access-control-allow-origin`，帶 staging 網址時有。
+   - 解法 A：伺服器的 `ALLOWED_ORIGINS`（同步服務與代理，GitHub Variables）加上 `capacitor://localhost`。不用改程式，但所有 Capacitor 的 App 都是這個來源（別人的 App 也能自稱），來源的檢查對 App 沒有保護力（本來就擋不住非瀏覽器的用戶端）。**沒有改**，由協調 session 和使用者決定。
+   - 解法 B：App 裡開 `CapacitorHttp`（設定 `plugins.CapacitorHttp.enabled`，把 `fetch` 換成原生的），不經過 CORS，伺服器不用改；但串流（SSE，教練的回覆）在原生 HTTP 下可能不能一段一段收，要另外驗證。
+   - 另外：人機驗證（Turnstile）的方塊在 `capacitor://localhost` 裡多半不能用（site key 只允許登記的網域、同步服務也檢查 token 的主機名稱），App 裡建立同步空間與配對時要另外處理。沒有驗證。
+5. **App Store 對健康資料存到雲端的規定：iCloud 不行；我們自己的伺服器沒有被禁止，要同意、說明、不做廣告或分析。**
+   - 準則 5.1.3(ii)：「may not store personal health information in iCloud」。整份準則裡講到健康資料與 iCloud 的只有這一句；沒有禁止存在開發者自己的伺服器（但也沒有一句明確允許）。（[App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/)）
+   - 5.1.3(i)、5.1.2(vi)：HealthKit 的資料不能用在廣告、行銷、資料探勘，不能給第三方（除非是改善健康管理或健康研究，且要同意）；要說明收集了哪些健康資料。
+   - HealthKit 的隱私要求（[Protecting user privacy](https://developer.apple.com/documentation/healthkit/protecting-user-privacy)）：用途要是健康或健身，並在介紹文字與介面裡說清楚；沒有使用者明確同意不能給第三方；不能賣；要清楚說明怎麼用；**用 HealthKit 的 App 一定要有隱私權政策**（App 內與 App Store Connect 都要）；Info.plist 要有 `NSHealthShareUsageDescription`（已加）。
+   - App Store 的隱私標籤（[App privacy details](https://developer.apple.com/app-store/app-privacy-details/)）：「collect」的定義是送出裝置、且我們或第三方讀得到（readable form）。端對端加密、我們讀不到的同步算不算「收集」，官方沒有明說；保守的做法是照實標「健康與健身」並在說明寫「加密，開發者讀不到」，送審前再確認。
+   - 我們的說明可以這樣寫：健康資料只在手機上讀取；開了同步時和其他紀錄一樣在手機上加密後才送出，伺服器只存讀不到的密文、不放 iCloud、不用在廣告或分析、不給第三方。
+
+沒做、留給之後：Apple Watch 的資料密度；「在 App 裡打開 staging 的 passkey 測試頁」；串流在原生 HTTP 下的行為；Turnstile 在 App 裡；OPFS 長時間不用會不會被清（作者自己用的兩週裡看）；正式的健康資料接進核心、權限說明、App 的圖示與名稱。
 
 ### 12.50 測試的分工：少讓使用者重跑（2026-11-27，已決定）
 
