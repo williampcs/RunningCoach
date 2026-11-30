@@ -342,6 +342,7 @@
 | 2.0-draft | 2026-11-24 | 使用者在 staging 試完四項：鑰匙與帳號 OK（資料流向要重新同意，使用者覺得可以）、不活躍空間 OK、移除裝置：444 筆在 staging 一天搬 200 筆、要分 3 天「感覺不太好」（轉安全 session 與架構 session）、回報：之前的週點肌力課跳錯地方、兩台的之前的週不一致（工作單，9.4） |
 | 2.0-draft | 2026-11-24 | 換金鑰（移除裝置）搬得比較快：每台裝置、每個來源每天能用掉換金鑰那一份的 50%（原本 25%；正式一天約 1,600 筆、staging 約 400 筆）；額度用完時畫面說已經移除、今天完成幾筆、大約再幾天、明天打開時自動接著做；資料多於 500 筆時移除前的確認說要好幾天才會在背景搬完（12.10「換金鑰的每日額度再依裝置與來源分」，9.4） |
 | 2.0-draft | 2026-11-24 | 兩台的「之前的週」不一致的真正原因：網頁版不會自己抓 Intervals.icu 的活動，只有在那台按「同步」時才抓（恢復資料才會自動更新），上次抓的時間也沒存；「匯入完整歷史」只抓跑步。修法：平常自動抓（待使用者決定自動抓要不要產生分析）、匯入完整歷史也匯入其他運動、之前的週補抓與標示（開發 session「之前的週的修正」） |
+| 2.0-draft | 2026-11-30 | 工作單「iOS App 的連線」：`hostnamesOf` 改由人機驗證那張單的 PR 做；允許 App 的來源要另外加設定（`allowedOrigins` 只接受 https）（9.4） |
 | 2.0-draft | 2026-11-30 | 使用者決定：App 裡用試用帳號代替人機驗證（代理發短效的通行證，同步服務擇一接受；不連結帳號與空間）；公開時再選 App Attest／Play Integrity 或我們網域的驗證頁。工作單「App 裡用試用帳號代替人機驗證」（9.4） |
 | 2.0-draft | 2026-11-30 | 使用者決定：App 的主路是 Apple 健康，Intervals.icu 與 Garmin 都當旁路，可以支援但不優先（轉架構 session 寫回簡報） |
 | 2.0-draft | 2026-11-30 | 使用者：Garmin 的使用者先用 Apple 健康、Intervals.icu 當升級可以，也想讓使用者串自己的 Garmin API（App 版，12.40）→ 轉架構 session（想法的索引「App 版」那一列） |
@@ -921,7 +922,8 @@ Discord 沒有表單，所有讀寫都得經過工具呼叫。網頁版有介面
     1. 先實測：App 的測試頁加一項，從 `capacitor://localhost` 用 `fetch` 打 Intervals.icu、Open-Meteo（各一個不需要憑證或用測試帳號的請求），記下哪些被 CORS 擋；結果寫進 12.49。
     2. App 的連線分兩條：預設照舊用 `fetch`（保留串流）；只有列在清單上的主機（第 1 步實測被擋的）改走原生 HTTP（`CapacitorHttp.request`），不全域換掉 `fetch`。清單與切換放在 App 這一層（`apps/ios` 或網頁版的平台層），用核心本來就有的 `fetch` 注入（`intervals.ts`、`weather.ts` 的 `options.fetch`）接上，**核心不 import Capacitor**。
     3. 我們的服務（同步服務、試用的代理）在 staging 的 `ALLOWED_ORIGINS` 加 `capacitor://localhost` 後用 `fetch`。安全 session 同意 staging 可以加（2026-11-30），條件：
-       - 先開 PR：同步服務從 `ALLOWED_ORIGINS` 推人機驗證接受的主機名稱（`apps/sync/src/worker.ts` 的 `hostnamesOf`）時，只取 https（本機開發的 http）的來源，略過 `capacitor://` 這類 scheme，補測試；合併前安全 session 看。**這個 PR 合併之後**，使用者才改 staging 的 Variables（順序不能反過來）。（2026-11-30：這一步由「App 裡用試用帳號代替人機驗證」的 PR 一起做了（安全 session 的要求），那個 PR 合併後就算完成。另外注意 `tools/sync-config.ts` 的 `allowedOrigins` 只接受 https 的網址，`STAGING_WEB_URL` 加 `capacitor://localhost` 會讓部署失敗，要另外改。）
+       - `hostnamesOf` 只取 https 的來源：**已由「App 裡用試用帳號代替人機驗證」的 PR 做**，這張不用再做；那個 PR 合併之後才能讓 staging 接受 App 的來源（順序不能反過來）。
+       - 允許的來源現在是從網頁版的網址（`STAGING_WEB_URL`）產生的，`tools/sync-config.ts` 的 `allowedOrigins` 只接受 https，直接把 `capacitor://localhost` 加進 `STAGING_WEB_URL` 會讓部署失敗。這張單要另外加一個只接受完全相同的 `capacitor://localhost` 的設定（例如新的 Variable，或 staging 的 workflow 帶一個「允許 App」的開關），同步服務與代理都適用；改設定的方式寫進 12.19 的清單。
        - 清單只加完全相同的 `capacitor://localhost`，不用萬用字元，不加 `ionic://`、`http://localhost`、`null` 等；正式的先不動，要上正式時和散布前檢查一起給安全 session 看。
        - Intervals.icu 的授權碼交換（`apps/sync/src/intervals-token.ts`）也用這份清單：在 Intervals.icu 登記的回呼網址維持我們的 https 網址；App 要用自訂 scheme 或 universal link 當回呼網址時，先給安全 session 看。
     4. 驗收用 staging：App（實機或模擬器）能用復原碼還原同步、照常同步；用邀請碼啟用試用並和教練對話，回覆一段一段出來（串流）；Intervals.icu 與天氣照第 1 步的結果能用。
