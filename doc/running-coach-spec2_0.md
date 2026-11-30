@@ -6251,7 +6251,7 @@ Intervals.icu 登入（第二次推；設計先給協調 session 看過，2026-1
 - 驗證：雲端容器的網路政策不允許連 staging（代理回 403），所以沒有對線上的 staging 跑過；改在本機用 staging 的建置（`VITE_STAGING=1`、人機驗證的 site key）加上模擬 Pages `_headers` 的靜態伺服器、同步服務與代理的 Node 版跑過：全部通過（約 3 秒），同步服務的資料庫沒有任何空間、紀錄與配對碼。故意改錯會紅：期望的版號改成 9.9.9（`versionInTitle`、`settingsVersion` 失敗）；同步服務允許所有來源、沒開人機驗證（`syncCorsOtherBlocked`、`syncCreateNeedsHuman` 失敗，回 200 `created: true`）。線上第一次跑在 PR 合併、staging 部署之後。
 - 沒做（要再談的）：建立同步空間、配對、試用的邀請碼這些流程要通過人機驗證或用掉邀請碼，照工作單不繞過，沒有實測；要模型的（對話、跑後分析）也沒有。
 
-### 12.51 Garmin 的使用者怎麼拿到細的資料（2026-11-30，討論中）
+### 12.51 Garmin 的使用者怎麼拿到細的資料（2026-11-30，已決定：都是旁路）
 
 **背景**：iOS 試做（12.49）發現 Garmin 寫進 Apple 健康的資料很粗。使用者同意「先用 Apple 健康、Intervals.icu 當升級」，並提：「也可以讓用戶串自己的 Garmin API。」協調 session 照「接新的外部服務」的規則轉給架構 session。12.40 的背景：作者用 Garmin 個人 API 測過，全部讀得到（FIT 完整）；瀏覽器被 CORS 擋，App 用使用者自己的 key 直接拉技術上可行；條款灰色（不能分享 key、要先問 Garmin），之前的決定是「等 Starter 核准後問 Garmin，有書面答覆才做」；Garmin 協議的內容是機密，在審閱條款的那個 session。
 
@@ -6265,4 +6265,4 @@ Intervals.icu 登入（第二次推；設計先給協調 session 看過，2026-1
 - 這一站（自己和朋友用 App）不做乙、丙：只有約 5 位朋友，Garmin 的朋友用甲就夠；乙對朋友來說比甲還麻煩。
 - 乙：先維持「有 Garmin 的書面答覆才做」，問題寫具體：「使用者在自己的手機上，把自己的個人 API key 填進第三方的 App，只給自己用，可不可以？」答覆是可以，再做成 App 的「進階」選項（和 BYOK 同一類）。作者自己現在照舊用抓檔腳本。
 - 丙：留到「公開」那一站評估，它才是 Garmin 使用者長期最順的路，尤其如果甲變成空殼。要先從審閱條款的 session 拿到兩個答案：能不能只轉送、不保存；能不能讓手機直接拉、伺服器只收通知。
-
+- 2026-11-30 使用者（經協調 session）：「Intervals、Garmin 都當成旁路吧，可以支援但不優先。」→ App 的主路是 Apple 健康。Intervals.icu 照現在的支援留著，不為它加新的引導；自己的 Garmin API key 與 Garmin 官方的開發者計畫也都是旁路，不排進現在這一站，要做時再看條款（個人 key 要 Garmin 的書面答覆）。iOS App 簡報已更新。
