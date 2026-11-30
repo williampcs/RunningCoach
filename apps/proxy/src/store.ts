@@ -131,8 +131,26 @@ const SCHEMA = `
     period         TEXT PRIMARY KEY,
     requests       INTEGER NOT NULL DEFAULT 0,
     cost_microusd  INTEGER NOT NULL DEFAULT 0
+  );
+
+  CREATE TABLE IF NOT EXISTS human_pass_counts (
+    account_id    TEXT NOT NULL,
+    period        TEXT NOT NULL,
+    create_space  INTEGER NOT NULL DEFAULT 0,
+    pair          INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (account_id, period)
+  );
+
+  CREATE TABLE IF NOT EXISTS human_pass_totals (
+    period  TEXT PRIMARY KEY,
+    passes  INTEGER NOT NULL DEFAULT 0
   )
 `;
+
+/** 通行證的種類（規格 12.49） */
+export type HumanPassKind = "create-space" | "pair";
+// 欄位名稱不能用參數帶，只接受這兩個
+const PASS_COLUMN: Record<HumanPassKind, string> = { "create-space": "create_space", pair: "pair" };
 
 // 欄位名稱不能用參數帶，只接受這三個
 const DAILY_COLUMN: Record<DailyKind, string> = { chat: "chat", auto: "auto", compress: "compress", tool: "tool" };
@@ -363,6 +381,7 @@ export class AccountStore {
     await this.driver.run("DELETE FROM link_codes WHERE account_id=?", [id]);
     await this.driver.run("DELETE FROM daily_usage WHERE account_id=?", [id]);
     await this.driver.run("DELETE FROM usage WHERE account_id=?", [id]);
+    await this.driver.run("DELETE FROM human_pass_counts WHERE account_id=?", [id]);
     await this.driver.run("UPDATE invites SET account_id=NULL WHERE account_id=?", [id]);
     return result.changes > 0;
   }
@@ -528,11 +547,52 @@ export class AccountStore {
     await this.driver.run("UPDATE totals SET requests = requests + ?, cost_microusd = cost_microusd + ? WHERE period=?", [requests, cost, period]);
   }
 
+  // --- 通行證的張數（規格 12.49）：只存每個帳號每月幾張，不存每一張的時間或內容 ----------------
+
+  /**
+   * 要一張通行證：整個代理這個月的總數與這個帳號這種的張數都還沒到上限、帳號是 active 時才加一（有條件的 UPDATE，
+   * 同時好幾個請求也不會超發）. 回傳 ok 與這種還剩幾張，或不能發的原因
+   */
+  async claimHumanPass(
+    accountId: string,
+    period: string,
+    kind: HumanPassKind,
+    perAccount: number,
+    total: number,
+  ): Promise<{ ok: true; remaining: number } | { ok: false; reason: "account_limit" | "total_limit" | "inactive" }> {
+    const column = PASS_COLUMN[kind];
+    await this.driver.run("INSERT INTO human_pass_totals (period) VALUES (?) ON CONFLICT(period) DO NOTHING", [period]);
+    const totalOk = await this.driver.run("UPDATE human_pass_totals SET passes = passes + 1 WHERE period=? AND passes < ?", [period, total]);
+    if (totalOk.changes === 0) return { ok: false, reason: "total_limit" };
+    await this.driver.run("INSERT INTO human_pass_counts (account_id, period) VALUES (?, ?) ON CONFLICT(account_id, period) DO NOTHING", [accountId, period]);
+    const own = await this.driver.run(
+      `UPDATE human_pass_counts SET ${column} = ${column} + 1
+       WHERE account_id=? AND period=? AND ${column} < ? AND EXISTS (SELECT 1 FROM accounts WHERE id=? AND status='active')`,
+      [accountId, period, perAccount, accountId],
+    );
+    if (own.changes === 0) {
+      await this.driver.run("UPDATE human_pass_totals SET passes = passes - 1 WHERE period=? AND passes > 0", [period]);
+      const active = (await this.driver.all("SELECT 1 FROM accounts WHERE id=? AND status='active'", [accountId])).length > 0;
+      // 帳號已經刪掉時，上面那一列不要留著
+      if (!active) await this.driver.run("DELETE FROM human_pass_counts WHERE account_id=? AND NOT EXISTS (SELECT 1 FROM accounts WHERE id=?)", [accountId, accountId]);
+      return { ok: false, reason: active ? "account_limit" : "inactive" };
+    }
+    const row = (await this.driver.all(`SELECT ${column} AS n FROM human_pass_counts WHERE account_id=? AND period=?`, [accountId, period]))[0];
+    return { ok: true, remaining: Math.max(0, perAccount - num(row?.n)) };
+  }
+
+  async humanPassCounts(accountId: string, period: string): Promise<Record<HumanPassKind, number>> {
+    const row = (await this.driver.all("SELECT * FROM human_pass_counts WHERE account_id=? AND period=?", [accountId, period]))[0];
+    return { "create-space": num(row?.create_space), pair: num(row?.pair) };
+  }
+
   /** 刪掉過期的紀錄：day 早於 oldestDay 的每天次數、period 早於 oldestPeriod 的每月用量與合計 */
   async purge(oldestDay: string, oldestPeriod: string, now = new Date()): Promise<{ daily: number; monthly: number }> {
     const daily = (await this.driver.run("DELETE FROM daily_usage WHERE day < ?", [oldestDay])).changes;
     const monthly = (await this.driver.run("DELETE FROM usage WHERE period < ?", [oldestPeriod])).changes;
     await this.driver.run("DELETE FROM totals WHERE period < ?", [oldestPeriod]);
+    await this.driver.run("DELETE FROM human_pass_counts WHERE period < ?", [oldestPeriod]);
+    await this.driver.run("DELETE FROM human_pass_totals WHERE period < ?", [oldestPeriod]);
     // 過期或用過的連結碼不用留
     await this.driver.run("DELETE FROM link_codes WHERE expires_at < ? OR used_at IS NOT NULL", [now.toISOString()]);
     return { daily, monthly };

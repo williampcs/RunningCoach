@@ -229,3 +229,28 @@ export function limitText(limit: TrialLimit, dailyMessages?: number, now = new D
       return `這個月的免費額度用完了（所有試用的人合計），${resetText(limit.resetsAt, now)}恢復。`;
   }
 }
+
+/** 這台有沒有試用帳號的憑證（App 裡開始同步、配對時用來要通行證，規格 12.49） */
+export const hasTrialAccount = (s: AppSettings) => s.proxy.token.trim() !== "" && proxyUrlOf(s) !== "";
+
+/**
+ * App 裡代替人機驗證的通行證（規格 12.49）：建立同步空間或開配對碼的當下才要，只放在記憶體、用一次就丟.
+ * 這個月的張數用完時丟出 TrialError（代理的說明）
+ */
+export async function requestHumanPass(s: AppSettings, action: "create-space" | "pair", fetchImpl: typeof fetch = fetch): Promise<string> {
+  let response: Response;
+  try {
+    response = await fetchImpl(`${proxyUrlOf(s)}/v1/human-pass`, {
+      method: "POST",
+      headers: { "x-api-key": s.proxy.token.trim(), "content-type": "application/json" },
+      body: JSON.stringify({ action }),
+      cache: "no-store",
+    });
+  } catch {
+    throw new TrialError("連不上免費試用的服務，請檢查網路後再試一次。");
+  }
+  if (!response.ok) throw new TrialError(await errorMessage(response, `拿不到驗證（${response.status}）`));
+  const body = (await response.json()) as { pass?: unknown };
+  if (typeof body.pass !== "string") throw new TrialError("拿不到驗證，請稍後再試。");
+  return body.pass;
+}

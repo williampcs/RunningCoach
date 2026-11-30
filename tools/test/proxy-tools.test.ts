@@ -36,6 +36,11 @@ describe("proxy-config", () => {
     expect(policy).toMatchObject({ dailyMessages: 20, totalMonthlyBudgetUsd: 80, forceModel: "claude-haiku-5-5" });
   });
 
+  it("通行證的環境名稱（規格 12.49）只在有給時填", () => {
+    expect(fillProxyWranglerToml(TOML, { databaseId: ID, webUrls: "https://app.zone2mate.com" })).toContain('HUMAN_PASS_ENV = ""');
+    expect(fillProxyWranglerToml(TOML, { databaseId: ID, webUrls: "https://app.zone2mate.com", humanPassEnv: "staging" })).toContain('HUMAN_PASS_ENV = "staging"');
+  });
+
   it("政策格式錯、模型沒有價格、沒有網址時失敗", () => {
     const base = { databaseId: ID, webUrls: "https://app.zone2mate.com" };
     expect(() => fillProxyWranglerToml(TOML, { ...base, policy: "{dailyMessages:20" })).toThrow("PROXY_POLICY 不對");

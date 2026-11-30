@@ -64,3 +64,19 @@ export async function verifyTurnstile(config: TurnstileConfig, token: string | n
   if (typeof result.action === "string" && result.action !== "" && result.action !== action) return "failed";
   return "ok";
 }
+
+/**
+ * Turnstile 的 token 要是在這些網頁拿到的：允許的網頁來源的主機名稱. 只取 https 的來源（本機開發的 http://localhost、127.0.0.1 例外）；
+ * "*" 與其他 scheme（例如 App 的 capacitor://localhost）不算：那些來源拿不到我們網域的 Turnstile
+ */
+export function turnstileHostnames(origins: string[]): string[] {
+  return origins.flatMap((origin) => {
+    try {
+      const url = new URL(origin);
+      const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+      return url.protocol === "https:" || (url.protocol === "http:" && local) ? [url.hostname.toLowerCase()] : [];
+    } catch {
+      return [];
+    }
+  });
+}

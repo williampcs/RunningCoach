@@ -8,6 +8,7 @@
  * 帳號的復原密鑰（規格 12.44 第 1 步）：裝置產生後放進選手加密的同步；新裝置用它換自己的憑證（POST /v1/recover）.
  * 代理只存雜湊，不知道同步空間；同步服務只看到密文.
  */
+import { HUMAN_PASS_ACTIONS, signHumanPass, type HumanPassAction, type HumanPassSigner } from "@running-coach/core/human-pass";
 import { MemoryRateLimiter, sourceHasher, sourceIp, type RateLimiter } from "@running-coach/core/rate-limit";
 
 import { emptyUsage, meterSseStream, usageFromJson, type MeterResult } from "./metering";
@@ -37,6 +38,11 @@ export interface ProxyDeps {
    * 沒有給時（本機、測試）用沒有金鑰的雜湊
    */
   hashKey?: string;
+  /**
+   * App 裡代替人機驗證的通行證（規格 12.49）：簽章的私鑰（Worker 的 secret HUMAN_PASS_SIGNING_KEY）與這個環境的名稱.
+   * 沒有給時 POST /v1/human-pass 回 503
+   */
+  humanPass?: { signer: HumanPassSigner; env: string };
 }
 
 // 允許轉發的請求欄位。其餘欄位（加價的 speed、service_tier、container 等）一律拒絕
@@ -865,6 +871,43 @@ export function createProxy(deps: ProxyDeps): (request: Request) => Promise<Resp
     return account ? Response.json(await accountView(account)) : notFound();
   }
 
+  /**
+   * 通行證（規格 12.49）：有效的試用帳號要一張「建立同步空間」或「開配對碼」的通行證，App 裡拿去代替 Turnstile.
+   * 通行證裡沒有帳號的任何資訊；這裡只記這個帳號這個月要了幾張（有條件的 UPDATE，不會超發）.
+   * 日誌只寫種類，不寫帳號與通行證
+   */
+  async function handleHumanPass(request: Request): Promise<Response> {
+    const config = deps.humanPass;
+    if (!config) return errorResponse(503, "human_pass_unavailable", "暫時拿不到驗證，請稍後再試");
+    if (await overRedeemLimit(request)) {
+      return errorResponse(429, "rate_limit_error", "試太多次了，請一分鐘後再試", undefined, { "retry-after": "60" });
+    }
+    const account = await authenticate(request);
+    if (account instanceof Response) return account;
+    if (await overLimit(`acct-pass:${account.id}`, policy.humanPassesPerMinute)) {
+      return errorResponse(429, "rate_limit_error", "試太多次了，請一分鐘後再試", undefined, { "retry-after": "60" });
+    }
+    const input = (await request.json().catch(() => ({}))) as Json;
+    const action = input.action;
+    if (typeof action !== "string" || !(HUMAN_PASS_ACTIONS as readonly string[]).includes(action)) {
+      return errorResponse(400, "invalid_request_error", "action 要是 create-space 或 pair");
+    }
+    const kind = action as HumanPassAction;
+    const perAccount = kind === "create-space" ? policy.humanPassesPerMonth.createSpace : policy.humanPassesPerMonth.pair;
+    const claimed = await store.claimHumanPass(account.id, period(), kind, perAccount, policy.humanPassesTotalMonthly);
+    if (!claimed.ok) {
+      log(`human pass refused: ${kind} ${claimed.reason}`);
+      if (claimed.reason === "inactive") return errorResponse(403, "permission_error", "這個試用帳號已停用");
+      return errorResponse(429, "human_pass_limit", "這個月在 App 裡開始同步或配對的次數用完了，下個月 1 日恢復", { resets_at: nextPeriodStart() });
+    }
+    const { pass, exp } = await signHumanPass(config.signer, { env: config.env, act: kind, nowS: now().getTime() / 1000 });
+    log(`human pass issued: ${kind}`);
+    return Response.json(
+      { pass, expires_at: new Date(exp * 1000).toISOString(), remaining: claimed.remaining },
+      { status: 201, headers: { "cache-control": "no-store" } },
+    );
+  }
+
   async function route(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname.replace(/\/+$/, "") || "/";
     if (path === "/healthz") return Response.json({ ok: true });
@@ -877,6 +920,7 @@ export function createProxy(deps: ProxyDeps): (request: Request) => Promise<Resp
     if (path === "/v1/recovery-secret" && request.method === "POST") return handleRecoverySecret(request);
     if (path === "/v1/recover" && request.method === "POST") return handleRecover(request);
     if (path === "/v1/devices" && request.method === "GET") return handleDevices(request);
+    if (path === "/v1/human-pass" && request.method === "POST") return handleHumanPass(request);
     const device = /^\/v1\/devices\/([\w-]+)$/.exec(path);
     if (device && request.method === "DELETE") return handleRevokeDevice(request, device[1]!);
     if (path.startsWith("/admin/")) return handleAdmin(request, path);

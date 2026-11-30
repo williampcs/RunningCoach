@@ -31,6 +31,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { SqlRateLimiter } from "@running-coach/core/rate-limit";
 import { openNodeSqlite } from "@running-coach/sqlite-node";
 
+import { importHumanPassVerifiers } from "@running-coach/core/human-pass";
 import { createSyncHandler, maintain } from "../apps/sync/src/handler";
 import { handleIntervalsToken, isIntervalsTokenPath } from "../apps/sync/src/intervals-token";
 import { SyncStore } from "../apps/sync/src/store";
@@ -857,8 +858,12 @@ let syncRekeyWrites = rekeyWritesEnv;
 const syncCooldown = Number(process.env.MOCK_SYNC_COOLDOWN_MS);
 // 人機驗證（規格 12.10）：MOCK_TURNSTILE=1 時照 Turnstile 官方的測試金鑰驗證（一定通過的 secret、不連網路）；
 // 網頁版用測試的 site key 建置，E2E 把 Turnstile 的腳本換成假的（tools/e2e/README.md）
+// App 裡代替 Turnstile 的通行證（規格 12.49）：MOCK_HUMAN_PASS_PUBLIC_KEYS 有給時接受（E2E 的 verify-app-human-pass 自己產生金鑰）
+const mockPassKeys = process.env.MOCK_HUMAN_PASS_PUBLIC_KEYS?.trim();
+const mockHumanPass = mockPassKeys ? { verifiers: await importHumanPassVerifiers(mockPassKeys), env: process.env.MOCK_HUMAN_PASS_ENV?.trim() || "staging" } : undefined;
 const makeSyncHandle = () =>
   createSyncHandler({
+    humanPass: mockHumanPass,
     store: syncStore,
     allowedOrigins: ["*"],
     cooldownMs: Number.isFinite(syncCooldown) && syncCooldown >= 0 && process.env.MOCK_SYNC_COOLDOWN_MS ? syncCooldown : undefined,

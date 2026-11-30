@@ -22,6 +22,8 @@ INTERVALS_CLIENT_ID = ""
 DAILY_WRITE_BUDGET = ""
 # 人機驗證（Turnstile）：網頁版有 site key 時部署填成 "on"，Worker 才驗證；secret key 是 Worker 的 secret（TURNSTILE_SECRET_KEY，部署時寫入），不寫在這裡
 TURNSTILE = ""
+# App 裡代替 Turnstile 的通行證（規格 12.49）：這個環境的名稱（staging），部署時填入；公鑰是 Worker 的 secret（HUMAN_PASS_PUBLIC_KEYS），不寫在這裡
+HUMAN_PASS_ENV = ""
 
 [[d1_databases]]
 binding = "DB"

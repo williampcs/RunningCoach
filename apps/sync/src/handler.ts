@@ -27,6 +27,8 @@ import {
   type TieredRules,
 } from "@running-coach/core/rate-limit";
 
+import { HUMAN_PASS_HEADER, verifyHumanPass } from "@running-coach/core/human-pass";
+
 import { RECORD_OVERHEAD, type DeviceRow, type SyncStore } from "./store";
 import { HUMAN_HEADER, verifyTurnstile, type TurnstileConfig } from "./turnstile";
 
@@ -46,6 +48,11 @@ export interface SyncDeps {
   /** 人機驗證（Turnstile）的設定；沒有給時不驗證（本機、模擬服務、E2E） */
   turnstile?: TurnstileConfig;
   /**
+   * App 裡代替 Turnstile 的通行證（規格 12.49）：試用的代理簽、這裡只拿公鑰驗. 只有開著人機驗證（turnstile）時才看；
+   * 沒有給或沒有公鑰時，所有通行證都拒絕
+   */
+  humanPass?: HumanPassConfig;
+  /**
    * 整個服務每天（UTC）估算最多寫入幾列（Cloudflare 免費方案整個帳號每天 10 萬列，staging、正式、同步與代理共用）.
    * 用到一半時停止新的空間與配對碼，用完時連送出也停止（換金鑰的新空間不受一半的限制）. 沒有 rateLimiter 時不計
    */
@@ -58,6 +65,19 @@ export interface SyncDeps {
    */
   hashKey?: string;
 }
+
+export interface HumanPassConfig {
+  /** kid → 公鑰（importHumanPassVerifiers） */
+  verifiers: Map<string, Awaited<ReturnType<typeof crypto.subtle.importKey>>>;
+  /** 這個環境的名稱（staging、production）：通行證的 env 要相同 */
+  env: string;
+  /** 整個服務每天最多收幾張（私鑰萬一外洩時的損害上限）；預設 HUMAN_PASS_DAILY */
+  daily?: number;
+}
+
+/** 整個服務每天最多收幾張通行證（規格 12.49，安全 session 定的） */
+export const HUMAN_PASS_DAILY = 30;
+const HUMAN_PASS_DAILY_KEY = "sync:human-pass";
 
 /**
  * 每個來源的頻率限制（規格 12.10）：每一種、每一層（TieredRules）可以有好幾個時間窗.
@@ -431,10 +451,37 @@ export function createSyncHandler(deps: SyncDeps): (request: Request) => Promise
     return refunder([global, ...own]);
   }
 
+  /**
+   * 通行證（App 裡代替 Turnstile，規格 12.49）. 先做完所有的檢查（格式、kid、簽章、用途、環境、期限），
+   * 都通過才記「用過」（jti）與每天的張數：壞掉的通行證不會寫進任何東西. 錯誤只回 state，不說是哪一項沒過；不記通行證與 jti
+   */
+  async function requirePass(pass: string, action: "create-space" | "pair"): Promise<void> {
+    const config = deps.humanPass;
+    const invalid = () => {
+      log("human check: pass invalid");
+      return new HttpError(403, "人機驗證沒有通過", { state: "human_pass_invalid" });
+    };
+    if (!config || config.verifiers.size === 0) throw invalid();
+    const result = await verifyHumanPass(config.verifiers, pass, { env: config.env, act: action, nowS: nowMs() / 1000 });
+    if (!result.ok) throw invalid();
+    // 用一次：和裝置簽章的亂數同一張表（前綴 hp: 不會撞），記到期限過後 60 秒；同時兩個請求只有一個寫得進去
+    if (!(await store.useNonce(`hp:${result.jti}`, (result.exp + 60) * 1000))) {
+      log("human check: pass used");
+      throw new HttpError(403, "人機驗證沒有通過", { state: "human_pass_used" });
+    }
+    if (deps.rateLimiter && !(await deps.rateLimiter.take(HUMAN_PASS_DAILY_KEY, per(config.daily ?? HUMAN_PASS_DAILY, DAY)))) {
+      log("human check: pass daily limit");
+      throw new HttpError(503, "人機驗證暫時無法使用，請稍後再試", { state: "human_check_unavailable" });
+    }
+  }
+
   /** 人機驗證（有設定 Turnstile 時）：建立同步空間與開配對碼之前 */
   async function requireHuman(request: Request, action: "create-space" | "pair"): Promise<void> {
     // 沒有設定時不驗證；有開但 secret 沒有設定好時 verifyTurnstile 回 unavailable（503），不會默默跳過
     if (!deps.turnstile) return;
+    // 帶了通行證就只看通行證：不對時不改看 Turnstile
+    const pass = request.headers.get(HUMAN_PASS_HEADER);
+    if (pass !== null) return requirePass(pass, action);
     const result = await verifyTurnstile(deps.turnstile, request.headers.get(HUMAN_HEADER), action);
     if (result === "ok") return;
     log(`human check: ${result}`);
@@ -449,7 +496,7 @@ export function createSyncHandler(deps: SyncDeps): (request: Request) => Promise
     return {
       "access-control-allow-origin": origin,
       "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
-      "access-control-allow-headers": `authorization, content-type, x-device, x-time, x-nonce, x-signature, ${HUMAN_HEADER}`,
+      "access-control-allow-headers": `authorization, content-type, x-device, x-time, x-nonce, x-signature, ${HUMAN_HEADER}, ${HUMAN_PASS_HEADER}`,
       "access-control-max-age": "86400",
       vary: "Origin",
     };

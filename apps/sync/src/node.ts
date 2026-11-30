@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
+import { HUMAN_PASS_ENV, importHumanPassVerifiers } from "@running-coach/core/human-pass";
 import { SqlRateLimiter } from "@running-coach/core/rate-limit";
 import { openNodeSqlite } from "@running-coach/sqlite-node";
 
@@ -26,11 +27,16 @@ const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? "http://localhost:5173,ht
   .filter(Boolean);
 // 人機驗證（Turnstile）：TURNSTILE_SECRET_KEY 有設定時才驗證
 const turnstileSecret = process.env.TURNSTILE_SECRET_KEY?.trim();
+// App 裡代替 Turnstile 的通行證（規格 12.49）：HUMAN_PASS_PUBLIC_KEYS（試用的代理的公鑰）與 HUMAN_PASS_ENV 都有時才接受
+const passKeys = process.env.HUMAN_PASS_PUBLIC_KEYS?.trim();
+const passEnv = process.env.HUMAN_PASS_ENV?.trim() ?? "";
+const humanPass = passKeys && HUMAN_PASS_ENV.test(passEnv) ? { verifiers: await importHumanPassVerifiers(passKeys), env: passEnv } : undefined;
 const syncHandle = createSyncHandler({
   store,
   allowedOrigins,
   rateLimiter: limiter,
   turnstile: turnstileSecret ? { secret: turnstileSecret, url: process.env.TURNSTILE_VERIFY_URL || undefined } : undefined,
+  humanPass,
   dailyWrites: Number(process.env.DAILY_WRITE_BUDGET) > 0 ? Number(process.env.DAILY_WRITE_BUDGET) : undefined,
   log: (line) => console.warn(line),
   // 來源與網段的代碼用的金鑰（選填）：沒有時用沒有金鑰的雜湊
