@@ -1,5 +1,5 @@
 /** 同步服務的頻率限制與容量（規格 12.10）：依來源的限制跨請求有效、空的空間自動清掉、換金鑰不受空間數擋、並行時不越過總量. */
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Db, deriveKeys, newDeviceIdentity, newRootKey, SyncApi, SyncEngine, type DeviceIdentity, memoryRekeyKeyStore } from "@running-coach/core";
 import { SqlRateLimiter } from "@running-coach/core/rate-limit";
@@ -269,7 +269,14 @@ describe("每個請求的 D1 查詢次數固定（Workers 每次呼叫有查詢�
   it("一次送 200 筆只用十幾個查詢；同一批重複的 id 只算第一筆", async () => {
     await call("PUT", `/v1/spaces/${space(1)}?create=1`, { handler: limitedHandle });
     const items = Array.from({ length: 200 }, (_, i) => item(i, 100));
-    const res = await call("POST", `/v1/spaces/${space(1)}/changes`, { handler: limitedHandle, body: { items } });
+    // 頻率限制（rate-limit.ts，1%）與防重放的表（store.ts 的 sig_nonces，2%）偶爾會順手清過期的、多幾個查詢：這裡固定不清，查詢數才不會偶爾超過（CI 偶發失敗的原因）
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    let res;
+    try {
+      res = await call("POST", `/v1/spaces/${space(1)}/changes`, { handler: limitedHandle, body: { items } });
+    } finally {
+      random.mockRestore();
+    }
     expect(res.status).toBe(200);
     expect(res.body.applied).toHaveLength(200);
     expect(queries).toBeLessThan(20);
