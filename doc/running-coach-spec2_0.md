@@ -342,6 +342,7 @@
 | 2.0-draft | 2026-11-24 | 使用者在 staging 試完四項：鑰匙與帳號 OK（資料流向要重新同意，使用者覺得可以）、不活躍空間 OK、移除裝置：444 筆在 staging 一天搬 200 筆、要分 3 天「感覺不太好」（轉安全 session 與架構 session）、回報：之前的週點肌力課跳錯地方、兩台的之前的週不一致（工作單，9.4） |
 | 2.0-draft | 2026-11-24 | 換金鑰（移除裝置）搬得比較快：每台裝置、每個來源每天能用掉換金鑰那一份的 50%（原本 25%；正式一天約 1,600 筆、staging 約 400 筆）；額度用完時畫面說已經移除、今天完成幾筆、大約再幾天、明天打開時自動接著做；資料多於 500 筆時移除前的確認說要好幾天才會在背景搬完（12.10「換金鑰的每日額度再依裝置與來源分」，9.4） |
 | 2.0-draft | 2026-11-24 | 兩台的「之前的週」不一致的真正原因：網頁版不會自己抓 Intervals.icu 的活動，只有在那台按「同步」時才抓（恢復資料才會自動更新），上次抓的時間也沒存；「匯入完整歷史」只抓跑步。修法：平常自動抓（待使用者決定自動抓要不要產生分析）、匯入完整歷史也匯入其他運動、之前的週補抓與標示（開發 session「之前的週的修正」） |
+| 2.0-draft | 2026-12-03 | 工作單「iOS App 的連線」：實測 Intervals.icu 與 Open-Meteo 在 App 裡沒有被 CORS 擋，第 2 步（原生 HTTP）不做；只剩讓 staging 接受 App 的來源（9.4、12.49） |
 | 2.0-draft | 2026-11-30 | 合併 PR #69（App 裡用試用帳號代替人機驗證，只接 staging；Turnstile 的主機名稱只取 https 的來源），安全 session 確認過（9.4、12.49） |
 | 2.0-draft | 2026-11-30 | 工作單「iOS App 的連線」：`hostnamesOf` 改由人機驗證那張單的 PR 做；允許 App 的來源要另外加設定（`allowedOrigins` 只接受 https）（9.4） |
 | 2.0-draft | 2026-11-30 | 使用者決定：App 裡用試用帳號代替人機驗證（代理發短效的通行證，同步服務擇一接受；不連結帳號與空間）；公開時再選 App Attest／Play Integrity 或我們網域的驗證頁。工作單「App 裡用試用帳號代替人機驗證」（9.4） |
@@ -921,7 +922,7 @@ Discord 沒有表單，所有讀寫都得經過工具呼叫。網頁版有介面
   - 對應章節：12.49（第 4 點與「混合」）、12.10（同步服務的允許來源）、12.39（試用的代理）、`strategy-map.md` 的 iOS App 簡報（四個出口：核心不綁平台）。
   - 要做什麼：
     1. 先實測：App 的測試頁加一項，從 `capacitor://localhost` 用 `fetch` 打 Intervals.icu、Open-Meteo（各一個不需要憑證或用測試帳號的請求），記下哪些被 CORS 擋；結果寫進 12.49。
-    2. App 的連線分兩條：預設照舊用 `fetch`（保留串流）；只有列在清單上的主機（第 1 步實測被擋的）改走原生 HTTP（`CapacitorHttp.request`），不全域換掉 `fetch`。清單與切換放在 App 這一層（`apps/ios` 或網頁版的平台層），用核心本來就有的 `fetch` 注入（`intervals.ts`、`weather.ts` 的 `options.fetch`）接上，**核心不 import Capacitor**。
+    2. ~~App 的連線分兩條（被擋的第三方走原生 HTTP）~~：**不做**（2026-12-03，開發 session 建議、協調 session 同意）。第 1 步實測從 `capacitor://localhost` 用 `fetch` 打 Intervals.icu 與 Open-Meteo 都沒有被 CORS 擋，被擋的只有我們自己的同步服務與試用的代理；主機清單是空的，就不做原生 HTTP 的包裝函式，App 全部照舊用 `fetch`、`CapacitorHttp` 維持關閉。之後真的有被擋又要接的服務（例如 Garmin 個人 API），再照安全 session 的條件做。
     3. 我們的服務（同步服務、試用的代理）在 staging 的 `ALLOWED_ORIGINS` 加 `capacitor://localhost` 後用 `fetch`。安全 session 同意 staging 可以加（2026-11-30），條件：
        - `hostnamesOf` 只取 https 的來源：**已由「App 裡用試用帳號代替人機驗證」的 PR 做**，這張不用再做；那個 PR 合併之後才能讓 staging 接受 App 的來源（順序不能反過來）。
        - 允許的來源現在是從網頁版的網址（`STAGING_WEB_URL`）產生的，`tools/sync-config.ts` 的 `allowedOrigins` 只接受 https，直接把 `capacitor://localhost` 加進 `STAGING_WEB_URL` 會讓部署失敗。這張單要另外加一個只接受完全相同的 `capacitor://localhost` 的設定（例如新的 Variable，或 staging 的 workflow 帶一個「允許 App」的開關），同步服務與代理都適用；改設定的方式寫進 12.19 的清單。
