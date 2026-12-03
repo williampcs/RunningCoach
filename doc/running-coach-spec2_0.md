@@ -372,6 +372,7 @@
 | 2.0-draft | 2026-11-30 | iOS App 簡報：Garmin 的使用者先用 Apple 健康、Intervals.icu 當升級；App 連我們的服務用解法 A；討論 Garmin 的使用者怎麼拿到細的資料（12.49、12.51） |
 | 2.0-draft | 2026-11-30 | App 裡用試用帳號代替人機驗證的設計（只有設計，待協調 session 與安全 session 同意）：代理用私鑰簽 5 分鐘、用一次、不帶帳號的通行證，同步服務只拿公鑰驗；每月上限、和來源份額的順序、App 裡的說明 | 12.49、9.4 |
 | 2.0-draft | 2026-11-30 | App 裡用試用帳號代替人機驗證（實作，staging）：代理發通行證（`POST /v1/human-pass`，每月上限）、同步服務接受 `x-human-pass`（用一次、每天的總數）、App 裡沒有試用帳號時的說明；Turnstile 的主機名稱只取 https 的來源；新的 Secrets `STAGING_HUMAN_PASS_SIGNING_KEY`、`STAGING_HUMAN_PASS_PUBLIC_KEY` | 12.49、12.19、9.4 |
+| 2.0-draft | 2026-12-03 | iOS App 的連線（12.49，分支 `dev/ios-network`）：App 的測試頁實測第三方的 CORS（Intervals.icu、Open-Meteo 都沒被擋 → 全部用 `fetch`，不做原生的包裝函式）；staging 的同步服務與代理可以用新的 Variable `STAGING_APP_ORIGIN`（只接受 `capacitor://localhost`）允許 App 的來源（`tools/sync-config.ts`、`staging.yml`，12.19）（9.4） |
 
 ---
 
@@ -932,7 +933,7 @@ Discord 沒有表單，所有讀寫都得經過工具呼叫。網頁版有介面
   - 驗收：上面第 4 點；`npm test`、`npm run typecheck`；網頁版的行為不變（E2E 照常）；12.49 記下實測的結果與各服務走哪一條。
   - 原生 HTTP 的條件（安全 session，2026-11-30）：不開全域的 `fetch` 攔截（`capacitor.config` 的 `CapacitorHttp.enabled` 維持關閉，否則所有請求都繞過網頁的 CSP `connect-src`）；只在一個包裝函式裡明確呼叫外掛，主機清單寫死在那裡（完全相同的主機名稱、只允許 https，不在清單上的丟錯）；我們自己的同步服務與代理照常走 `fetch`。App 裡的人機驗證要讓 App 通過的任何做法，先給安全 session 看，不要順手加。
   - 注意：要用使用者的 Mac 與 iPhone（Remote Control），最好由做試做的那個開發 session 接著做（它有 Mac 的連線與前後文），從最新的 `v2` 開新分支；開 PR 到 `v2`。repo 是公開的：staging 的網址只從設定讀，不寫進 repo。原生 HTTP 會繞過瀏覽器的 CORS，清單只放實測被擋、而且我們本來就會呼叫的第三方主機，不開放任意網址。
-  - 狀態：待開發（安全 session 已同意 staging 加，條件見第 3 步；`hostnamesOf` 的 PR 合併後使用者才改 staging 的 Variables）
+  - 狀態：已開 PR（開發 session「iOS App 的連線」，分支 `dev/ios-network`，2026-12-03）。第 1 步：Intervals.icu、Open-Meteo 都沒有被擋 → 不做原生的包裝函式（12.49）。第 3 步：新的 Variable `STAGING_APP_ORIGIN`（12.19 第 8 步）。第 4 步的驗收要等 PR 合併、使用者設好 Variable 並重新部署 staging 之後，在 App 上做。
 
 - **staging 部署後自動跑一輪實測**（12.50；2026-11-27 使用者：「1, 2 OK，不要 3」）
   - 對應章節：12.50、12.19（staging）、`tools/e2e/README.md`。
@@ -3777,6 +3778,7 @@ API token：現有的部署用 token（12.10、12.13：Workers 編輯、D1 編�
 5. Cloudflare 後台 → Workers & Pages → `running-coach-staging` → Custom domains → Set up a custom domain → `staging.zone2mate.com` → 確認（DNS 由 Cloudflare 自動加）→ 等狀態變成 Active（通常幾分鐘）。
 6. 打開 `https://staging.zone2mate.com`：標題列是「Staging」、上方有 Staging 的提醒。staging 的資料和正式版分開：要試就重新填 API key（會用你的額度），可以用測試模式；要試多裝置同步就在 staging 另外開一個同步空間（和正式的同步資料無關）。
 7. （可選）Cloudflare 的正式專案 `running-coach` → Deployments 裡以前手動部署的預覽（`v2` 分支）可以刪掉；`v2.running-coach-bgb.pages.dev` 不再更新。
+8. （選用，2026-12-03 起；規格 12.49）讓 staging 的同步服務與試用的代理也接受 iOS App 的來源：Variables 新增 `STAGING_APP_ORIGIN`，值**完全是** `capacitor://localhost`（別的值部署會失敗；不設定就不加），再執行一次「Deploy staging」。部署紀錄的「允許的來源」那一行會多一個 `capacitor://localhost`。要拿掉時刪掉這個 Variable 再部署。正式環境沒有這個設定（要上正式時和散布前檢查一起給安全 session 看）。
 
 二、正式環境換到 `app.zone2mate.com`（在 staging 試過這一版之後、說「合併部署」之前做；**順序不要換**）
 1. Cloudflare 後台 → Workers & Pages → `running-coach`（正式的 Pages 專案）→ Custom domains → Set up a custom domain → `app.zone2mate.com` → 等 Active。這時打開 `app.zone2mate.com` 看到的是目前的正式版（還沒有搬家的提示，同步會失敗，先不要在這裡用）。
@@ -6244,6 +6246,17 @@ Intervals.icu 登入（第二次推；設計先給協調 session 看過，2026-1
      5. 刪除帳號（準則 5.1.1(v) 與 [Account deletion](https://developer.apple.com/help/app-review/guideline-reference/5-1-1-account-deletion)）：自動建立的帳號（guest）也要能在 App 內刪掉，連同資料；只停用不算。現況：試用帳號有「刪除試用帳號」；同步空間核心有刪除（`DELETE /v1/spaces/…`）。同步空間算不算帳號官方沒寫（未確認），App 裡兩個都要找得到。
      6. App Store 的隱私標籤（[App privacy details](https://developer.apple.com/app-store/app-privacy-details/)）：只在手機上處理的不算收集；送給 AI 的（離開手機、對方保留超過即時處理）應填 Health、Fitness 已收集，聊天內容填 Other User Content，用途 App Functionality，沒有追蹤。加密的同步算不算未確認，保守照填。TestFlight 是否要填未確認，上架前一定要。
      7. 隱私清單 `PrivacyInfo.xcprivacy`：Capacitor 與 Cordova 在 Apple 要求附隱私清單與簽章的 SDK 名單上（[Third-party SDK requirements](https://developer.apple.com/support/third-party-SDK-requirements/)）；App 自己也要一份（收集的資料類型、`NSPrivacyTracking` false、用到的需要理由的 API）。這次的試做沒有加，送 TestFlight 前補。
+
+**App 的連線（2026-12-03，工作單「iOS App 的連線」，分支 `dev/ios-network`）**
+- 第三方的實測（第 1 步；Mac 的模擬器，從 `capacitor://localhost` 用 `fetch`、照網頁版的請求方式、憑證故意填錯；測試頁 `ios-probe.html` 的第 4 項）：
+  - Intervals.icu：`Authorization: Basic` 讀 `/athlete/…`、`Authorization: Bearer` 讀、`DELETE /disconnect-app`（Bearer）都回 401，瀏覽器讀得到 → **沒有被擋**。
+  - Open-Meteo：forecast、air-quality、geocoding 都回 200 → **沒有被擋**。
+  - Anthropic（2026-11-30，預檢回 `access-control-allow-origin: *`）→ 沒有被擋。
+  - 被擋的只有我們的同步服務與試用的代理（`ALLOWED_ORIGINS` 沒有 App 的來源）。
+- 決定：各服務走哪一條：全部照舊用 `fetch`（保留串流）。被擋的第三方是零個，所以原生 HTTP 的包裝函式這次不做（`CapacitorHttp` 維持關閉）；之後真的有要接、又被擋的（例如 Garmin 個人 API，12.40）再照安全 session 的條件做：寫死的主機清單、只允許 https、不開全域攔截。
+- 我們的服務：staging 的同步服務與代理多一個設定 `APP_ORIGIN`（Variable `STAGING_APP_ORIGIN`，12.19 的清單第 8 步），只接受完全相同的 `capacitor://localhost`，加在網頁的網址後面（`tools/sync-config.ts` 的 `appOrigins`、`deployOrigins`，同步服務與代理共用；別的值部署失敗）。正式的 workflow 沒有這個設定。
+  - 人機驗證比對的主機名稱只取 https 的來源（PR #69 已做），App 的來源不會變成 Turnstile 允許的主機名稱。
+  - Intervals.icu 的授權碼交換（`intervals-token.ts`）也用同一份清單，但它要求 `redirect_uri` 等於「來源＋/」，而在 Intervals.icu 登記的回呼網址是我們的 https 網址，所以從 App 用 Intervals.icu 登入還不能用（換 token 會被 Intervals.icu 拒絕）；App 要登入時另外設計回呼網址，先給安全 session 看。App 裡用 API key 連 Intervals.icu 可以用。
 
 沒做、留給之後：Apple Watch 的資料密度；「在 App 裡打開 staging 的 passkey 測試頁」；串流在原生 HTTP 下的行為；Turnstile 在 App 裡；OPFS 長時間不用會不會被清（作者自己用的兩週裡看）；正式的健康資料接進核心、權限說明、App 的圖示與名稱。
 

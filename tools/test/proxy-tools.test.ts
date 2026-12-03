@@ -41,6 +41,15 @@ describe("proxy-config", () => {
     expect(fillProxyWranglerToml(TOML, { databaseId: ID, webUrls: "https://app.zone2mate.com", humanPassEnv: "staging" })).toContain('HUMAN_PASS_ENV = "staging"');
   });
 
+  it("App 的來源（規格 12.49）只在開了時加，只接受 capacitor://localhost", () => {
+    const base = { databaseId: ID, webUrls: "https://staging.zone2mate.com" };
+    expect(fillProxyWranglerToml(TOML, base)).toContain('ALLOWED_ORIGINS = "https://staging.zone2mate.com"');
+    expect(fillProxyWranglerToml(TOML, { ...base, appOrigin: "capacitor://localhost" })).toContain(
+      'ALLOWED_ORIGINS = "https://staging.zone2mate.com,capacitor://localhost"',
+    );
+    expect(() => fillProxyWranglerToml(TOML, { ...base, appOrigin: "ionic://localhost" })).toThrow("APP_ORIGIN 只能是");
+  });
+
   it("政策格式錯、模型沒有價格、沒有網址時失敗", () => {
     const base = { databaseId: ID, webUrls: "https://app.zone2mate.com" };
     expect(() => fillProxyWranglerToml(TOML, { ...base, policy: "{dailyMessages:20" })).toThrow("PROXY_POLICY 不對");
