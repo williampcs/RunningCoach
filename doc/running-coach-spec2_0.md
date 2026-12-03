@@ -342,6 +342,7 @@
 | 2.0-draft | 2026-11-24 | 使用者在 staging 試完四項：鑰匙與帳號 OK（資料流向要重新同意，使用者覺得可以）、不活躍空間 OK、移除裝置：444 筆在 staging 一天搬 200 筆、要分 3 天「感覺不太好」（轉安全 session 與架構 session）、回報：之前的週點肌力課跳錯地方、兩台的之前的週不一致（工作單，9.4） |
 | 2.0-draft | 2026-11-24 | 換金鑰（移除裝置）搬得比較快：每台裝置、每個來源每天能用掉換金鑰那一份的 50%（原本 25%；正式一天約 1,600 筆、staging 約 400 筆）；額度用完時畫面說已經移除、今天完成幾筆、大約再幾天、明天打開時自動接著做；資料多於 500 筆時移除前的確認說要好幾天才會在背景搬完（12.10「換金鑰的每日額度再依裝置與來源分」，9.4） |
 | 2.0-draft | 2026-11-24 | 兩台的「之前的週」不一致的真正原因：網頁版不會自己抓 Intervals.icu 的活動，只有在那台按「同步」時才抓（恢復資料才會自動更新），上次抓的時間也沒存；「匯入完整歷史」只抓跑步。修法：平常自動抓（待使用者決定自動抓要不要產生分析）、匯入完整歷史也匯入其他運動、之前的週補抓與標示（開發 session「之前的週的修正」） |
+| 2.0-draft | 2026-12-03 | 合併 PR #70（staging 可以允許 iOS App 的來源：`STAGING_APP_ORIGIN`），安全 session 確認過；待使用者設 Variable 後在 iPhone 驗收（9.4、12.19、12.49） |
 | 2.0-draft | 2026-12-03 | 工作單「iOS App 的連線」：實測 Intervals.icu 與 Open-Meteo 在 App 裡沒有被 CORS 擋，第 2 步（原生 HTTP）不做；只剩讓 staging 接受 App 的來源（9.4、12.49） |
 | 2.0-draft | 2026-11-30 | 合併 PR #69（App 裡用試用帳號代替人機驗證，只接 staging；Turnstile 的主機名稱只取 https 的來源），安全 session 確認過（9.4、12.49） |
 | 2.0-draft | 2026-11-30 | 工作單「iOS App 的連線」：`hostnamesOf` 改由人機驗證那張單的 PR 做；允許 App 的來源要另外加設定（`allowedOrigins` 只接受 https）（9.4） |
@@ -934,7 +935,7 @@ Discord 沒有表單，所有讀寫都得經過工具呼叫。網頁版有介面
   - 驗收：上面第 4 點；`npm test`、`npm run typecheck`；網頁版的行為不變（E2E 照常）；12.49 記下實測的結果與各服務走哪一條。
   - 原生 HTTP 的條件（安全 session，2026-11-30）：不開全域的 `fetch` 攔截（`capacitor.config` 的 `CapacitorHttp.enabled` 維持關閉，否則所有請求都繞過網頁的 CSP `connect-src`）；只在一個包裝函式裡明確呼叫外掛，主機清單寫死在那裡（完全相同的主機名稱、只允許 https，不在清單上的丟錯）；我們自己的同步服務與代理照常走 `fetch`。App 裡的人機驗證要讓 App 通過的任何做法，先給安全 session 看，不要順手加。
   - 注意：要用使用者的 Mac 與 iPhone（Remote Control），最好由做試做的那個開發 session 接著做（它有 Mac 的連線與前後文），從最新的 `v2` 開新分支；開 PR 到 `v2`。repo 是公開的：staging 的網址只從設定讀，不寫進 repo。原生 HTTP 會繞過瀏覽器的 CORS，清單只放實測被擋、而且我們本來就會呼叫的第三方主機，不開放任意網址。
-  - 狀態：已開 PR（開發 session「iOS App 的連線」，分支 `dev/ios-network`，2026-12-03）。第 1 步：Intervals.icu、Open-Meteo 都沒有被擋 → 不做原生的包裝函式（12.49）。第 3 步：新的 Variable `STAGING_APP_ORIGIN`（12.19 第 8 步）。第 4 步的驗收要等 PR 合併、使用者設好 Variable 並重新部署 staging 之後，在 App 上做。
+  - 狀態：已推上 v2（PR #70，2026-12-03 合併；安全 session 確認過）。第 1 步：Intervals.icu、Open-Meteo 都沒有被擋 → 不做原生 HTTP（12.49）。第 3 步：新的 Variable `STAGING_APP_ORIGIN`（只接受 `capacitor://localhost`，結尾不能有 `/`）。使用者要做的：設這個 Variable（與 App 通行證的兩把金鑰）後重跑 Deploy staging，再由 iOS 的開發 session 在 iPhone 上做第 4 步的驗收。
 
 - **staging 部署後自動跑一輪實測**（12.50；2026-11-27 使用者：「1, 2 OK，不要 3」）
   - 對應章節：12.50、12.19（staging）、`tools/e2e/README.md`。
