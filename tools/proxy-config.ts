@@ -8,6 +8,7 @@
  *   WEB_URLS        允許連線的網頁網址，以空白或逗號分隔（必填，至少一個；只取來源）
  *   PROXY_POLICY    覆寫預設政策的 JSON（選填；例：{"dailyMessages":20,"totalMonthlyBudgetUsd":80}）
  *   HUMAN_PASS_ENV  App 裡的通行證用的環境名稱（選填，規格 12.49；staging）：私鑰由 workflow 另外用 wrangler secret 寫入
+ *   APP_ORIGIN      也允許 iOS App 的來源（選填，規格 12.49；staging）：只接受完全相同的 capacitor://localhost
  *
  * 設錯時直接失敗、不部署，代理維持上一次的設定.
  */
@@ -15,7 +16,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { loadPolicy } from "../apps/proxy/src/policy";
-import { allowedOrigins, fillWranglerToml } from "./sync-config";
+import { deployOrigins, fillWranglerToml } from "./sync-config";
 
 export interface ProxyDeployConfig {
   workerName?: string;
@@ -24,6 +25,7 @@ export interface ProxyDeployConfig {
   webUrls: string;
   policy?: string;
   humanPassEnv?: string;
+  appOrigin?: string;
 }
 
 export function fillProxyWranglerToml(toml: string, config: ProxyDeployConfig): string {
@@ -55,11 +57,12 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       webUrls: env.WEB_URLS ?? "",
       policy: env.PROXY_POLICY || undefined,
       humanPassEnv: env.HUMAN_PASS_ENV?.trim() || undefined,
+      appOrigin: env.APP_ORIGIN?.trim() || undefined,
     };
     writeFileSync(path, fillProxyWranglerToml(readFileSync(path, "utf8"), config));
     // 只印公開的網址；D1 的 id 不印（Actions 的紀錄在公開的 repo 看得到）
     console.log(`Worker：${config.workerName ?? "（照 wrangler.toml）"}`);
-    console.log(`允許的網頁來源：${allowedOrigins(config.webUrls).join(" ")}`);
+    console.log(`允許的來源：${deployOrigins(config).join(" ")}`);
     const policy = loadPolicy(config.policy);
     console.log(
       `政策：模型 ${policy.forceModel ?? "照請求"}、每天 ${policy.dailyMessages} 則、自動分析 ${policy.dailyAuto} 次、` +

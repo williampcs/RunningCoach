@@ -106,6 +106,17 @@
       out[t[0] + "Fetch"] = await viaFetch(t[1], { method: t[2] });
       out[t[0] + "Native"] = await viaNative(t[1], t[2]);
     }
+    // 第三方（9.4「iOS App 的連線」第 1 步）：照網頁版實際的請求方式打，只看會不會被 CORS 擋；
+    // 憑證是故意填錯的，不需要帳號（回 401／403 就代表瀏覽器讀得到回應）
+    var third = [
+      ["intervalsBasic", "https://intervals.icu/api/v1/athlete/0", { headers: { authorization: "Basic " + btoa("API_KEY:probe-invalid") } }],
+      ["intervalsBearer", "https://intervals.icu/api/v1/athlete/0", { headers: { authorization: "Bearer probe-invalid" } }],
+      ["intervalsDisconnect", "https://intervals.icu/api/v1/disconnect-app", { method: "DELETE", headers: { authorization: "Bearer probe-invalid" } }],
+      ["openMeteoForecast", "https://api.open-meteo.com/v1/forecast?latitude=25.03&longitude=121.56&hourly=temperature_2m&forecast_days=1", {}],
+      ["openMeteoAirQuality", "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=25.03&longitude=121.56&hourly=pm2_5&forecast_days=1", {}],
+      ["openMeteoGeocoding", "https://geocoding-api.open-meteo.com/v1/search?name=Taipei&count=1", {}],
+    ];
+    for (var k = 0; k < third.length; k++) out[third[k][0]] = await viaFetch(third[k][1], third[k][2]);
     show("cors", out);
   };
 

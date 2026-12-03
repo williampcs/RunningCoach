@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { allowedOrigins, fillWranglerToml } from "../sync-config";
+import { allowedOrigins, appOrigins, fillWranglerToml } from "../sync-config";
 
 const TOML = readFileSync(new URL("../../apps/sync/wrangler.toml", import.meta.url), "utf8");
 const ID = "00000000-1111-2222-3333-444444444444";
@@ -27,6 +27,27 @@ describe("allowedOrigins", () => {
   it("refuses anything that is not https", () => {
     expect(() => allowedOrigins("http://app.zone2mate.com")).toThrow(/https/);
     expect(() => allowedOrigins("app.zone2mate.com")).toThrow(/不是網址/);
+  });
+});
+
+describe("appOrigins（規格 12.49）", () => {
+  it("沒設定時不加任何來源", () => {
+    expect(appOrigins(undefined)).toEqual([]);
+    expect(appOrigins("  ")).toEqual([]);
+  });
+
+  it("只接受完全相同的 capacitor://localhost", () => {
+    expect(appOrigins("capacitor://localhost")).toEqual(["capacitor://localhost"]);
+    expect(appOrigins(" capacitor://localhost ")).toEqual(["capacitor://localhost"]);
+    for (const value of ["capacitor://localhost/", "Capacitor://localhost", "capacitor://*", "ionic://localhost", "http://localhost", "null", "*", "capacitor://localhost,https://evil.example"]) {
+      expect(() => appOrigins(value), value).toThrow("APP_ORIGIN 只能是");
+    }
+  });
+
+  it("開了時加在網頁的網址後面；網頁的網址照樣要有", () => {
+    const out = fillWranglerToml(TOML, { databaseId: ID, webUrls: "https://staging.zone2mate.com", appOrigin: "capacitor://localhost" });
+    expect(out).toContain('ALLOWED_ORIGINS = "https://staging.zone2mate.com,capacitor://localhost"');
+    expect(() => fillWranglerToml(TOML, { databaseId: ID, webUrls: "", appOrigin: "capacitor://localhost" })).toThrow(/沒有任何允許的網頁網址/);
   });
 });
 

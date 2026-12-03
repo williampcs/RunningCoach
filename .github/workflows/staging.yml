@@ -5,6 +5,7 @@
 # 帳號相關的值都在 repo 的 Variables，不寫進 repo；Secrets 和正式環境同一組（CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID）：
 #   STAGING_PAGES_PROJECT        staging 的 Pages 專案名稱（第一次部署時建立）
 #   STAGING_WEB_URL              staging 的網址（https://staging.zone2mate.com），同步服務只允許它
+#   STAGING_APP_ORIGIN           （選填）capacitor://localhost：同步服務與代理也允許 iOS App 的來源（規格 12.49）；只接受這個值
 #   STAGING_SYNC_D1_DATABASE_ID  staging 的 D1 資料庫的 id
 #   STAGING_SYNC_URL             staging 同步服務的網址（https://running-coach-sync-staging.<子網域>.workers.dev）
 #   STAGING_INTERVALS_CLIENT_ID  用 Intervals.icu 登入的 client_id（選填，規格 12.37）；client_secret 在 Secrets 的 STAGING_INTERVALS_CLIENT_SECRET
@@ -94,6 +95,8 @@ jobs:
           DATABASE_ID: ${{ vars.STAGING_SYNC_D1_DATABASE_ID }}
           # 只允許 staging 的網址；正式的網址連的是正式的同步服務
           WEB_URLS: ${{ vars.STAGING_WEB_URL }}
+          # iOS App 的來源（規格 12.49）：Variable STAGING_APP_ORIGIN 設成 capacitor://localhost 才加；其他值部署失敗
+          APP_ORIGIN: ${{ vars.STAGING_APP_ORIGIN }}
           INTERVALS_CLIENT_ID: ${{ vars.STAGING_INTERVALS_CLIENT_ID }}
           DAILY_WRITE_BUDGET: ${{ vars.STAGING_SYNC_DAILY_WRITE_BUDGET || '10000' }}
           # site key 是公開的；有 site key 與 secret key 時 Worker 才驗證（secret 不經過這一步）
@@ -193,6 +196,8 @@ jobs:
           DATABASE_ID: ${{ vars.STAGING_PROXY_D1_DATABASE_ID }}
           # 只允許 staging 的網址
           WEB_URLS: ${{ vars.STAGING_WEB_URL }}
+          # iOS App 的來源（規格 12.49），和同步服務同一個 Variable
+          APP_ORIGIN: ${{ vars.STAGING_APP_ORIGIN }}
           PROXY_POLICY: ${{ vars.STAGING_PROXY_POLICY }}
           HUMAN_PASS_ENV: staging
         run: npx tsx tools/proxy-config.ts
