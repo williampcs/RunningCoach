@@ -378,6 +378,7 @@
 | 2.0-draft | 2026-11-30 | App 裡用試用帳號代替人機驗證的設計（只有設計，待協調 session 與安全 session 同意）：代理用私鑰簽 5 分鐘、用一次、不帶帳號的通行證，同步服務只拿公鑰驗；每月上限、和來源份額的順序、App 裡的說明 | 12.49、9.4 |
 | 2.0-draft | 2026-11-30 | App 裡用試用帳號代替人機驗證（實作，staging）：代理發通行證（`POST /v1/human-pass`，每月上限）、同步服務接受 `x-human-pass`（用一次、每天的總數）、App 裡沒有試用帳號時的說明；Turnstile 的主機名稱只取 https 的來源；新的 Secrets `STAGING_HUMAN_PASS_SIGNING_KEY`、`STAGING_HUMAN_PASS_PUBLIC_KEY` | 12.49、12.19、9.4 |
 | 2.0-draft | 2026-12-03 | iOS App 的連線（12.49，分支 `dev/ios-network`）：App 的測試頁實測第三方的 CORS（Intervals.icu、Open-Meteo 都沒被擋 → 全部用 `fetch`，不做原生的包裝函式）；staging 的同步服務與代理可以用新的 Variable `STAGING_APP_ORIGIN`（只接受 `capacitor://localhost`）允許 App 的來源（`tools/sync-config.ts`、`staging.yml`，12.19）（9.4） |
+| 2.0-draft | 2026-12-31 | Discord bot 間接用到的 `ws`（由 `@discordjs/ws` 帶進來）從 8.22.0 升到 8.23.4，在現有的 semver 範圍內，只改 `package-lock.json` | — |
 
 ---
 
